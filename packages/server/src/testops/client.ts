@@ -444,6 +444,11 @@ export class TestOpsClient {
     return this.all<ToAttachment>("api/rs/testcase/attachment", { testCaseId });
   }
 
+  /** New content for a file that is already there; its id stays, so steps that show it need no change. */
+  replaceTestCaseAttachmentContent(attachmentId: number, name: string, data: Buffer, contentType: string): Promise<void> {
+    return this.http.upload<void>(`api/rs/testcase/attachment/${attachmentId}/content`, {}, [{ field: "file", name, data, contentType }], "PUT");
+  }
+
   async uploadTestCaseAttachment(testCaseId: number, name: string, data: Buffer, contentType: string): Promise<ToAttachment> {
     const result = await this.http.upload<ToAttachment[]>("api/rs/testcase/attachment", { testCaseId }, [
       { field: "file", name, data, contentType },
@@ -490,6 +495,11 @@ export class TestOpsClient {
 
   sharedStepAttachments(sharedStepId: number): Promise<ToAttachment[]> {
     return this.all<ToAttachment>("api/rs/sharedstep/attachment", { sharedStepId });
+  }
+
+  /** New content for a file that is already there; its id stays, so steps that show it need no change. */
+  replaceSharedStepAttachmentContent(attachmentId: number, name: string, data: Buffer, contentType: string): Promise<void> {
+    return this.http.upload<void>(`api/rs/sharedstep/attachment/${attachmentId}/content`, {}, [{ field: "file", name, data, contentType }], "PUT");
   }
 
   async uploadSharedStepAttachment(sharedStepId: number, name: string, data: Buffer, contentType: string): Promise<ToAttachment> {

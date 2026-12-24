@@ -1,6 +1,6 @@
 # Allure TestOps Migration
 
-A web tool that moves test cases into [Allure TestOps](https://qameta.io/) from **TestRail**, **Xray Cloud**, **Zephyr** (formerly Zephyr Scale), **Zephyr Essential** and the old **Zephyr Squad** on Jira Cloud, **Qase**, **OpenText ALM (Quality Center)**, **another Allure TestOps**, any **CSV file** or an **XML export** of another test management tool.
+A web tool that moves test cases into [Allure TestOps](https://qameta.io/) from **TestRail**, **Xray Cloud**, **Zephyr** (formerly Zephyr Scale), **Zephyr Essential** and the old **Zephyr Squad** on Jira Cloud, **Qase**, **OpenText ALM (Quality Center)**, **another Allure TestOps**, **Gherkin feature files**, any **CSV file** or an **XML export** of another test management tool.
 
 Everything is configured in the browser: connect the systems, map the source structure and fields to Allure TestOps using live data from both sides, preview a converted case, do a dry run, then migrate. Running the migration again updates the migrated cases instead of duplicating them.
 
@@ -63,6 +63,7 @@ HOST=127.0.0.1 npm start
 - **ALM**: the address of ALM and a user name and password, or an API key (client id and secret, ALM 12.60 and later), of a user who is a member of the project and can read its Test Plan.
 - **CSV**: the file. Exports from spreadsheets, other test management tools and Allure TestOps itself work.
 - **XML**: the file. An export with one element per test case, for example from TestRail or TestLink.
+- **Gherkin**: the folder with `.feature` files, a ZIP archive of it, or one `.feature` file.
 - **Allure TestOps**: the URL and an API token (*Your profile → API tokens*) of an account that can edit test cases in the target project. Listing users for owner mapping needs administrator rights; without them owners can still be typed in.
 
 ## The steps
@@ -268,7 +269,100 @@ Every tag the migration writes is in lower case too: the migration tag, the addi
 
 ## Gherkin Examples
 
-The table under `Examples:` of a Scenario Outline is read as a whole in every source: Gherkin cases of Qase, Cucumber tests of Xray, BDD scenarios of TestRail, and any text of a CSV or XML file mapped to the scenario. The Options step says where it goes: a Markdown file `examples.md` attached to the step that says Examples (the default), or examples of the test case, one per row with the column titles as parameter names, and then the Examples step is left out of the scenario. Reruns replace the examples of the case.
+The table under `Examples:` of a Scenario Outline is read as a whole in every source: Gherkin feature files, Gherkin cases of Qase, Cucumber tests of Xray, BDD scenarios of TestRail, and any text of a CSV or XML file mapped to the scenario. The Options step says where it goes: a Markdown file `examples.md` attached to the step that says Examples (the default, except for feature files), or examples of the test case, one per row with the column titles as parameter names, and then the Examples step is left out of the scenario. For feature files every row can also become a test case of its own. Reruns replace the examples of the case.
+
+A data table or a doc string (`"""` or ```` ``` ````) below a step becomes a file of that step in feature files, in Cucumber tests of Xray and in BDD scripts of Zephyr. A script that is not valid Gherkin is read line by line, one step per line.
+
+## Gherkin feature files
+
+Create a profile with *Gherkin feature files* as the source. The steps are Connection (Allure TestOps only), Feature files, Project, Folders, Fields, Options, Preview and Run.
+
+On the Feature files step choose a folder: the browser packs the `.feature` files of the folder and all its subfolders into one archive and uploads it, other files stay on your computer. A ZIP archive or one `.feature` file can be uploaded too. The files are read with the official Gherkin parser, so every keyword and language of Gherkin works.
+
+### Folders, files, features and rules
+
+On the Folders step you choose custom fields of Allure TestOps for the place of a scenario:
+
+- every level of folders has its own row, empty until you choose a field;
+- the name of the feature goes to *Feature* and the name of the rule goes to *Story*. Both fields can be changed or cleared.
+
+The tool can create a tree from these fields: folders, then the feature, then the rule. Folders that all files share, such as `src/test/resources`, are left out.
+
+For example, a scenario under a rule in `web/shop/checkout/discounts.feature`:
+
+| Part | Value | Custom field |
+| --- | --- | --- |
+| Folder level 1 | web | You choose, for example *Epic* |
+| Folder level 2 | shop | You choose, for example *Component* |
+| Folder level 3 | checkout | You choose, for example *Section* |
+| Feature | Discounts | *Feature* |
+| Rule | A coupon gives its discount once per order | *Story* |
+
+- **Folders of different depth.** The feature is always in its own field: for `api/health.feature`, which has one folder, and for the example above, which has three.
+- **Names in tags.** When a tag with a value goes to the same custom field, its value is used instead of the name. A scenario with `@allure.label.feature:Checkout` or `@FEATURE:Checkout` gets the feature *Checkout*, and `@allure.label.story:` replaces the name of the rule.
+- **File name.** It is used only when the feature has no name. The full path of the file is always written in the description, see *Location* below. The field *File* on the Fields step can put it in another place too, for example a custom field.
+- **Deeper folders.** Levels without their own row can be joined into the last mapped field or left out.
+
+### Parts of a feature file
+
+| In the file | In Allure TestOps by default | Where to change |
+| --- | --- | --- |
+| Name of a `Scenario` or `Example` | Name of the test case | Always so |
+| `Scenario Outline` with `Examples` | One test case; `<parameters>` stay in its name and steps, and every row of all `Examples` tables becomes an example (a set of parameter values) of the case | Options: a Markdown file with the table, or a separate test case for every row, see *Scenario Outline* below |
+| `Given`, `When`, `Then`, `And`, `But` | Scenario: steps with their keywords; the bullet `*` is left out | Fields, *Steps* |
+| `Background` of a feature or a rule | First steps of every scenario | Options: a shared step, or the precondition |
+| Data table | A CSV file attached to its step | Always so, except for a background in the precondition |
+| Doc string | A file attached to its step: `step-3.json`, `.xml`, `.md`, `.yaml` and so on, by the type after the quotes (`"""json`). Without a type, JSON and XML are recognised by their content, the rest is `.txt` | Always so, except for a background in the precondition |
+| Descriptions of the scenario, `Examples`, rule and feature | Description, the last three under their own headings | Fields |
+| Location: path of the file, names of the feature, the rule and the scenario | The last part of the description, under the heading *Location* | Always so |
+| Tags of the feature, rule, scenario and `Examples` | Tags | Fields |
+| `@allure.label.owner:<name>`, `@OWNER=<name>` | Owner | Fields |
+| `@allure.label.layer:<name>` | Test layer | Fields |
+| `@allure.label.severity:<name>`, `@SEVERITY=<name>`, `@critical` and other severities | Custom field *Severity* | Fields |
+| `@allure.label.epic:<name>`, `@EPIC:<name>`, and the same for feature and story | Custom fields *Epic*, *Feature* and *Story* | Fields |
+| Other `@allure.label.<name>:<value>` | A custom field with the name of the label. Labels that describe a run, such as package, testClass and testMethod, are not migrated | Fields |
+| `@allure.link`, `@LINK=` | Links. Values that are not addresses are skipped with a warning | Fields |
+| `@allure.issue`, `@ISSUE=`, `@issue:` | Links when all values are addresses, otherwise issues of an integration you choose | Fields |
+| `@allure.tms`, `@TMSLINK=` | Links when all values are addresses, otherwise tags | Fields |
+| `@allure.id:<id>` (Cucumber-JVM, Cucumber.js), `@allure.label.allure_id:<id>` (Behave), `@allure_id:<id>` (Cucumber.rb) | The test case with this id is updated. An id set in the code of the tests is not in the feature file, so the tool does not see it. An id that several test cases share, for example from a tag above the feature, is not used. Choose *Do not migrate* for *Allure TestOps id* when the ids belong to another Allure TestOps or project | Fields |
+| Other `@name:value` and `@name=value` | Tags | Fields: any other target, for example the case id |
+| Comments (`#`) | Not migrated | |
+
+The name and the value of a tag can be separated by `:` or `=`. The Allure tags of this table are recognised in upper and lower case: `@EPIC:Web` and `@epic=Web` mean the same.
+
+*Location* looks like this. The path starts with the folder you chose (or is the path in the ZIP archive), and includes the folders that all files share. When a file moves, the next run updates it.
+
+```markdown
+### Location
+
+- File: `features/web/shop/checkout/discounts.feature`
+- Feature: `Discounts`
+- Rule: `A coupon gives its discount once per order`
+- Scenario: `Apply a coupon`
+```
+
+### Scenario Outline: one test case or many
+
+By default a `Scenario Outline` is one test case, and every row of its `Examples` is a set of parameters of this case. Choose *A separate test case for every row* on the Options step to get a test case per row instead:
+
+- The values of the row replace `<parameters>` in the name, the steps, the data tables, the doc strings and the description.
+- When the names of the rows come out equal, the other parameters are added: `Log in [user: jane, role: admin]`.
+- A test case gets the tags, the name and the description of its own `Examples` table only.
+- An outline without rows stays one test case.
+- Test cases are found on a rerun by the values of the row. New, moved and sorted rows do not touch the other test cases. A row with a changed value becomes a new test case, and the old one stays.
+- An `@allure.id` above the outline applies to all its rows. One test case of Allure TestOps cannot be all of them, so the id is not used, and the tool says so.
+
+Choose before the first migration. When you change this option later, the test cases created before stay in the project, and you delete them yourself.
+
+### Good to know
+
+- **Folders to skip.** `node_modules` and `target` are skipped by default because builds put copies of feature files there; change the list on the Feature files step. Hidden folders are always skipped.
+- **Files with errors.** A file the parser refuses is listed with its line and the reason on the Feature files step and in the results of a run; the other files are migrated. The tool also warns about steps that Gherkin silently reads as description text, for example below `Scenario` without a colon.
+- **Trial run.** *Only these scenarios* accepts names of scenarios, files or folders, for example `web/auth`.
+- **Reruns.** Cases are tagged `gherkin:<id>`, where the id is made of the feature, rule and scenario names. Choose the folder again after the files changed and run the migration: moved files and changed steps, tables and doc strings update the same cases. A renamed scenario becomes a new case, and the old case stays; to rename freely, map a tag with a stable id, such as `@TestCaseKey=CALC-T12`, to *Case id*. Scenarios whose feature, rule and scenario names all repeat are told apart by their file and order.
+- **Several sets of files in one project.** Give each profile its own tag prefix on the Options step.
+
+`dev/gherkin-samples` holds feature files that cover the whole syntax, to try the import on.
 
 ## CSV files
 
@@ -387,7 +481,7 @@ npx tsx dev/testrail-seed.ts --bulk 300
 ```
 packages/
   shared/   profile schema (zod), API types, default mappings, section level mapping
-  server/   Fastify API, TestRail, Jira, Xray, Zephyr, Zephyr Squad, Qase, ALM and Allure TestOps clients, CSV and XML reading, conversion, migration engine
+  server/   Fastify API, TestRail, Jira, Xray, Zephyr, Zephyr Squad, Qase, ALM and Allure TestOps clients, CSV, XML and Gherkin reading, conversion, migration engine
   web/      React + Mantine UI
   mocks/    fake TestRail, Jira with Xray Cloud, Zephyr with Jira, Zephyr Squad with Jira, Qase, ALM and Allure TestOps servers with synthetic projects
 ```

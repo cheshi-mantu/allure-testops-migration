@@ -291,12 +291,17 @@ export const StructureMappingSchema = z.object({
 });
 export type StructureMapping = z.infer<typeof StructureMappingSchema>;
 
-export const SOURCES = ["testrail", "csv", "xray", "zephyr", "squad", "xml", "qase", "alm", "testops"] as const;
+export const SOURCES = ["testrail", "csv", "xray", "zephyr", "squad", "xml", "gherkin", "qase", "alm", "testops"] as const;
 export type SourceType = (typeof SOURCES)[number];
 
 /** Sources that read an uploaded file instead of connecting to a system. */
-export function isFileSource(source: SourceType): source is "csv" | "xml" {
-  return source === "csv" || source === "xml";
+export function isFileSource(source: SourceType): source is "csv" | "xml" | "gherkin" {
+  return source === "csv" || source === "xml" || source === "gherkin";
+}
+
+/** The file of the library a file source reads; null for other sources, or when no file is chosen. */
+export function sourceFileId(profile: Pick<Profile, "source" | "csv" | "xml" | "gherkin">): string | null {
+  return isFileSource(profile.source) ? profile[profile.source].fileId : null;
 }
 
 export const CSV_ENCODINGS = ["auto", "utf-8", "utf-16le", "utf-16be", "windows-1252", "windows-1251", "iso-8859-1"] as const;
@@ -380,6 +385,28 @@ export const XmlSourceSchema = z.object({
   files: XmlFilesSchema.prefault({}),
 });
 export type XmlSource = z.infer<typeof XmlSourceSchema>;
+
+export const GHERKIN_OUTLINES = ["one", "rows"] as const;
+export const GHERKIN_BACKGROUNDS = ["steps", "shared", "precondition"] as const;
+
+/** Gherkin feature files: a ZIP archive of a folder with its subfolders, or one .feature file. */
+export const GherkinSourceSchema = z.object({
+  /** File in the tool's file library (data volume). */
+  fileId: z.string().nullable().default(null),
+  /** Folders with these names are not read, wherever they are, e.g. copies of the files made by a build. */
+  skipFolders: z.array(z.string()).default(["node_modules", "target"]),
+  /** Trial run: only scenarios with these ids or names, or from these files and folders. Empty means all. */
+  onlyCases: z.array(z.string()).default([]),
+  /** Where the steps of a Background go: first steps of every scenario, a shared step, or the precondition. */
+  background: z.enum(GHERKIN_BACKGROUNDS).default("steps"),
+  /** A Scenario Outline is one test case (`options.gherkinExamples` says where its table goes), or a test case per row of its Examples. */
+  outlines: z.enum(GHERKIN_OUTLINES).default("one"),
+  /** Custom field that receives the name of the feature, null to skip. Folders are mapped by `structure.levels`. */
+  featureField: z.string().nullable().default("Feature"),
+  /** Custom field that receives the name of the rule, null to skip. */
+  ruleField: z.string().nullable().default("Story"),
+});
+export type GherkinSource = z.infer<typeof GherkinSourceSchema>;
 
 export const TEXT_TARGETS = ["description", "precondition", "expectedResult"] as const;
 export type TextTarget = (typeof TEXT_TARGETS)[number];
@@ -475,6 +502,7 @@ export const ProfileSchema = z.object({
   }).prefault({}),
   csv: CsvSourceSchema.prefault({}),
   xml: XmlSourceSchema.prefault({}),
+  gherkin: GherkinSourceSchema.prefault({}),
   xray: z.object({
     connection: XrayConnectionSchema.prefault({}),
     scope: XrayScopeSchema.prefault({}),

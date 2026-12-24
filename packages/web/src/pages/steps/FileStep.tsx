@@ -19,10 +19,11 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconCheck, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconCheck, IconFolder, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { CSV_ENCODINGS, type CsvSource, type XmlSource } from "@atm/shared";
+import { zipSync } from "fflate";
+import { useRef, type ReactNode } from "react";
+import { CSV_ENCODINGS, type CsvSource, type GherkinSource, type XmlSource } from "@atm/shared";
 import { api, errorText } from "../../api/client";
 import { ErrorAlert } from "../../components/Problems";
 import { useProfile } from "../../components/ProfileContext";
@@ -35,9 +36,18 @@ const DELIMITERS = [
   { value: "|", label: "Pipe  |" },
 ];
 
-type Kind = "csv" | "xml";
+type Kind = "csv" | "xml" | "gherkin";
 
-const isXml = (fileName: string) => /\.xml$/i.test(fileName);
+/** One library for all profiles: which kind of source a file is for, by its name. */
+function kindOf(fileName: string): Kind {
+  return /\.xml$/i.test(fileName) ? "xml" : /\.(zip|feature)$/i.test(fileName) ? "gherkin" : "csv";
+}
+
+const KINDS: Record<Kind, { title: string; accept: string; empty: string }> = {
+  csv: { title: "CSV", accept: ".csv,.tsv,.txt,text/csv,text/plain", empty: "No CSV files yet. Upload a CSV export to start." },
+  xml: { title: "XML", accept: ".xml,text/xml,application/xml", empty: "No XML files yet. Upload an XML export to start." },
+  gherkin: { title: "ZIP or .feature", accept: ".zip,.feature,application/zip", empty: "No feature files yet. Choose the folder with the feature files, or upload a ZIP archive of it." },
+};
 
 function tagPrefixFor(kind: Kind, fileName: string): string {
   const stem = fileName
@@ -59,7 +69,49 @@ function describeDelimiter(value: string): string {
 
 export function FileStep() {
   const { profile } = useProfile();
-  return profile.source === "xml" ? <XmlFileStep /> : <CsvFileStep />;
+  return profile.source === "xml" ? <XmlFileStep /> : profile.source === "gherkin" ? <GherkinFileStep /> : <CsvFileStep />;
+}
+
+/** Packs the feature files of a chosen folder into one archive in the browser; other files stay on the computer. */
+function FolderButton({ loading, onArchive }: { loading: boolean; onArchive: (file: File) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const pack = async (list: File[]) => {
+    const features = list.filter((file) => /\.feature$/i.test(file.name));
+    if (features.length === 0) {
+      notifications.show({ color: "orange", title: "No feature files", message: "The folder and its subfolders have no .feature files. Nothing was uploaded." });
+      return;
+    }
+    try {
+      const entries = await Promise.all(features.map(async (file) => [file.webkitRelativePath || file.name, new Uint8Array(await file.arrayBuffer())] as const));
+      const folder = entries[0]![0].split("/")[0]!;
+      onArchive(new File([new Uint8Array(zipSync(Object.fromEntries(entries)))], `${folder}.zip`, { type: "application/zip" }));
+    } catch (error) {
+      notifications.show({ color: "red", title: "The folder could not be read", message: errorText(error) });
+    }
+  };
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        aria-label="Folder with feature files"
+        {...{ webkitdirectory: "" }}
+        onChange={(event) => {
+          const list = [...(event.currentTarget.files ?? [])];
+          // The same folder can be chosen again after its files changed.
+          event.currentTarget.value = "";
+          if (list.length > 0) {
+            void pack(list);
+          }
+        }}
+      />
+      <Button leftSection={<IconFolder size={16} />} loading={loading} onClick={() => input.current?.click()}>
+        Choose a folder
+      </Button>
+    </>
+  );
 }
 
 /** The file library with upload; the children are shown once a file of the library is chosen. */
@@ -67,16 +119,19 @@ function FileLibrary({ kind, children }: { kind: Kind; children: ReactNode }) {
   const { profile, update, flush } = useProfile();
   const queryClient = useQueryClient();
   const chosenId = profile[kind].fileId;
-  const title = kind === "xml" ? "XML" : "CSV";
+  const { title, accept, empty } = KINDS[kind];
 
   const allFiles = useQuery({ queryKey: ["files"], queryFn: api.files });
-  // One library for all profiles: an XML profile lists XML files, a CSV profile the rest.
-  const list = allFiles.data?.filter((f) => isXml(f.name) === (kind === "xml") || f.id === chosenId);
+  const list = allFiles.data?.filter((f) => kindOf(f.name) === kind || f.id === chosenId);
 
   const forgetDiscovery = () => queryClient.removeQueries({ queryKey: ["discovery", "source", profile.id] });
   // Ids like 1, 2, 3 repeat between files: a tag prefix per file keeps two imports into one project apart.
   // A prefix made from the previous file follows the new file; one the user typed stays.
   const followFile = (p: typeof profile, fileName: string) => {
+    // Scenarios are known by their names, not by numbers of one file: a new archive updates the same cases.
+    if (kind === "gherkin") {
+      return;
+    }
     const previous = allFiles.data?.find((f) => f.id === p[kind].fileId);
     const prefix = p.options.migrationTagPrefix;
     if (prefix === "" || prefix === kind || (previous && prefix === tagPrefixFor(kind, previous.name))) {
@@ -136,19 +191,22 @@ function FileLibrary({ kind, children }: { kind: Kind; children: ReactNode }) {
         <Stack>
           <Group justify="space-between">
             <Title order={4}>File</Title>
-            <FileButton onChange={(file) => file && upload.mutate(file)} accept={kind === "xml" ? ".xml,text/xml,application/xml" : ".csv,.tsv,.txt,text/csv,text/plain"}>
+            <Group gap="xs">
+            {kind === "gherkin" && <FolderButton loading={upload.isPending} onArchive={(file) => upload.mutate(file)} />}
+            <FileButton onChange={(file) => file && upload.mutate(file)} accept={accept}>
               {(props) => (
-                <Button {...props} leftSection={<IconUpload size={16} />} loading={upload.isPending}>
+                <Button {...props} variant={kind === "gherkin" ? "default" : "filled"} leftSection={<IconUpload size={16} />} loading={upload.isPending}>
                   Upload {title}
                 </Button>
               )}
             </FileButton>
+            </Group>
           </Group>
           {chosenMissing && (
             <Alert color="orange">The file chosen for this profile is not in the library any more, for example after importing the profile on another machine. Upload it again.</Alert>
           )}
           {allFiles.isLoading && <Loader size="sm" />}
-          {list?.length === 0 && <Text c="dimmed">No {title} files yet. Upload {kind === "xml" ? "an XML" : "a CSV"} export to start.</Text>}
+          {list?.length === 0 && <Text c="dimmed">{empty}</Text>}
           {(list?.length ?? 0) > 0 && (
             <Table highlightOnHover verticalSpacing={6}>
               <Table.Thead>
@@ -482,6 +540,141 @@ function XmlFileStep() {
           {data && data.caseCount > data.sample.length && (
             <Text size="xs" c="dimmed">
               The first {data.sample.length} of {data.caseCount} cases. Names and ids follow the mapping on the Fields step.
+            </Text>
+          )}
+        </Stack>
+      </Card>
+    </FileLibrary>
+  );
+}
+
+function GherkinFileStep() {
+  const { profile, update, flush } = useProfile();
+  const queryClient = useQueryClient();
+  const gherkin = profile.gherkin;
+  const preview = useQuery({
+    queryKey: ["gherkin-preview", profile.id, gherkin.fileId, gherkin.skipFolders, gherkin.outlines, JSON.stringify(profile.fields.filter((m) => m.target.kind === "sourceId"))],
+    queryFn: async () => {
+      await flush();
+      return api.gherkinPreview(profile.id);
+    },
+    enabled: Boolean(gherkin.fileId),
+  });
+  const set = <K extends keyof GherkinSource>(key: K, value: GherkinSource[K]) => {
+    update((p) => void (p.gherkin[key] = value));
+    queryClient.removeQueries({ queryKey: ["discovery", "source", profile.id] });
+  };
+  const data = preview.data;
+
+  return (
+    <FileLibrary kind="gherkin">
+      <Card withBorder>
+        <Stack>
+          <Title order={4}>Reading</Title>
+          <Text size="sm" c="dimmed">
+            Every .feature file in the folder and its subfolders is read. A scenario becomes a test case; a Scenario Outline becomes{" "}
+            {gherkin.outlines === "rows" ? "a test case for every row of its Examples" : "one test case with its Examples"} (Options step). Folders, the feature and the rule give the place of the case in the tree. Comments (lines with #)
+            are not migrated.
+          </Text>
+          <TagsInput
+            label="Folders to skip"
+            description="Names of folders with copies of feature files, for example made by a build. Hidden folders are always skipped."
+            placeholder="Type and press Enter"
+            value={gherkin.skipFolders}
+            onChange={(values) => set("skipFolders", values)}
+          />
+          <TagsInput
+            label="Only these scenarios (optional)"
+            description="Names of scenarios, files or folders for a trial migration, e.g. web/auth or login.feature. Leave empty for all."
+            placeholder="Type and press Enter"
+            value={gherkin.onlyCases}
+            onChange={(values) => set("onlyCases", values)}
+          />
+        </Stack>
+      </Card>
+
+      <Card withBorder>
+        <Stack>
+          <Group justify="space-between">
+            <Title order={4}>Found in the files</Title>
+            {data && (
+              <Group gap="xs">
+                <Badge variant="light" color="grape">
+                  {data.caseCount} {gherkin.outlines === "rows" ? "test cases" : "scenarios"}
+                </Badge>
+                {data.outlineCount > 0 && <Badge variant="light">{data.outlineCount} {gherkin.outlines === "rows" ? "scenarios " : ""}with Examples</Badge>}
+                <Badge variant="light">{data.fileCount} feature files</Badge>
+                {data.broken.length > 0 && (
+                  <Badge variant="light" color="red">
+                    {data.broken.length} with errors
+                  </Badge>
+                )}
+              </Group>
+            )}
+          </Group>
+          {preview.isFetching && !data && <Loader size="sm" />}
+          {preview.error && <ErrorAlert error={preview.error} />}
+          {data && data.broken.length > 0 && (
+            <Alert color="red" title="These files are not valid Gherkin, their scenarios cannot be imported">
+              <Stack gap={4}>
+                {data.broken.slice(0, 20).map((file) => (
+                  <Text size="sm" key={file.file}>
+                    <span className="mono">
+                      {file.file}, line {file.line}
+                    </span>
+                    : {file.message}
+                  </Text>
+                ))}
+                {data.broken.length > 20 && <Text size="sm">And {data.broken.length - 20} more: the dry run lists all of them.</Text>}
+                <Text size="sm">Correct the files and upload them again, or go on without them.</Text>
+              </Stack>
+            </Alert>
+          )}
+          {data?.warnings.map((warning) => (
+            <Alert key={warning} color="yellow">
+              {warning}
+            </Alert>
+          ))}
+          {data && (data.commonFolder || data.otherFiles > 0 || data.skippedFiles > 0) && (
+            <Text size="sm" c="dimmed">
+              {data.commonFolder && (
+                <>
+                  All files are inside <span className="mono">{data.commonFolder}</span>, so this part of the path is left out.{" "}
+                </>
+              )}
+              {data.otherFiles > 0 && `${data.otherFiles} file(s) of other types are ignored. `}
+              {data.skippedFiles > 0 && `${data.skippedFiles} feature file(s) in skipped folders are ignored.`}
+            </Text>
+          )}
+          {data && data.sample.length > 0 && (
+            <ScrollArea type="auto">
+              <Table withColumnBorders withTableBorder verticalSpacing={4} fz="xs">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>File and line</Table.Th>
+                    <Table.Th>Scenario</Table.Th>
+                    <Table.Th>Folders, feature, rule</Table.Th>
+                    <Table.Th w={70}>Steps</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {data.sample.map((row) => (
+                    <Table.Tr key={row.id}>
+                      <Table.Td className="mono">
+                        {row.file}:{row.line}
+                      </Table.Td>
+                      <Table.Td>{row.name}</Table.Td>
+                      <Table.Td>{row.path.join(" › ")}</Table.Td>
+                      <Table.Td>{row.steps || ""}</Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          )}
+          {data && data.caseCount > data.sample.length && (
+            <Text size="xs" c="dimmed">
+              The first {data.sample.length} of {data.caseCount} {gherkin.outlines === "rows" ? "test cases" : "scenarios"}.
             </Text>
           )}
         </Stack>

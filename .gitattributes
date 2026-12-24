@@ -1,0 +1,3 @@
+# Samples whose bytes matter: CRLF line endings with a byte order mark, and Latin-1.
+dev/gherkin-samples/edge/whitespace_crlf_bom.feature -text
+dev/gherkin-samples/edge/latin1_encoding.feature -text

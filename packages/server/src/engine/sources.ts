@@ -11,6 +11,7 @@ import type { TrCase } from "../testrail/types.js";
 import { noAssets, testRailAssets, type SourceAssets } from "./assets.js";
 import { KnownProblem } from "./problems.js";
 import { loadXml, requireNameField, transformXmlCase, xmlCases, type XmlCase } from "../xml/source.js";
+import { brokenFileSkipped, caseKeys, gherkinAssets, gherkinLabel, gherkinTreeFields, loadGherkin, selectedCase, transformGherkinCase, type BrokenFile, type GherkinCase } from "../gherkin/source.js";
 import { prepareFromTestOps } from "../fromtestops/source.js";
 import { loadAlmContext, readAlmTests, readCalledTests as readAlmCalledTests } from "../alm/discovery.js";
 import { testSummary } from "../alm/diagnostics.js";
@@ -61,6 +62,8 @@ export interface PreparedSource<C extends SourceCase = SourceCase> {
   transform(testCase: C): Transformed;
   /** TestRail client when the source is TestRail, for rate limit reporting and request estimates. */
   testrail: TestRailClient | null;
+  /** Custom fields of the tree from the top, when they are not simply those of the structure levels. */
+  structureFields?: string[];
   /** Ends a session the source opened, e.g. an ALM login. */
   close?(): Promise<void>;
 }
@@ -88,6 +91,8 @@ function readySource(profile: Profile, deps: SourceDeps, log: Log, onRetry?: (in
       return prepareCsv(profile, deps, log);
     case "xml":
       return prepareXml(profile, deps, log, onRetry);
+    case "gherkin":
+      return prepareGherkin(profile, deps, log);
     case "xray":
       return prepareXray(profile, log, onRetry);
     case "qase":
@@ -130,6 +135,37 @@ async function prepareXml(profile: Profile, deps: SourceDeps, log: Log, onRetry?
       // A trial run on a few cases, chosen by id or name.
       const only = new Set(profile.xml.onlyCases.map((v) => v.trim().toLowerCase()).filter(Boolean));
       return only.size > 0 ? all.filter((c) => only.has(c.key.toLowerCase()) || only.has(c.title.toLowerCase())) : all;
+    },
+  };
+}
+
+type GherkinSourceCase = SourceCase & { raw: { scenario: GherkinCase } | { broken: BrokenFile } };
+
+async function prepareGherkin(profile: Profile, deps: SourceDeps, log: Log): Promise<PreparedSource<GherkinSourceCase>> {
+  const loaded = await loadGherkin(profile, deps.files);
+  loaded.warnings.forEach((warning) => log("warn", warning));
+  log("info", `"${loaded.fileName}": ${loaded.cases.length} scenario(s) in ${loaded.fileCount} feature file(s).`);
+  const keys = caseKeys(loaded.cases, profile);
+  return {
+    name: "Gherkin",
+    assets: gherkinAssets(loaded),
+    structureFields: gherkinTreeFields(loaded.cases, profile),
+    testrail: null,
+    transform: ({ key, raw }) => {
+      if ("broken" in raw) {
+        throw brokenFileSkipped(raw.broken);
+      }
+      return transformGherkinCase(raw.scenario, key, profile);
+    },
+    readCases: async () => {
+      const only = profile.gherkin.onlyCases;
+      const scenarios = loaded.cases.map((scenario, index) => ({ key: keys[index]!, title: scenario.name, line: scenario.line, label: gherkinLabel(scenario), raw: { scenario } }));
+      // A file that cannot be read is reported like a case, or its scenarios would be missed in silence.
+      const broken = loaded.broken.map((file) => ({ key: file.file, title: file.file, line: file.line, label: gherkinLabel(file), raw: { broken: file } }));
+      return [
+        ...scenarios.filter(({ key, raw: { scenario } }) => selectedCase({ key, name: scenario.name, file: scenario.file, outline: scenario.row?.outline }, only)),
+        ...broken.filter(({ raw: { broken: file } }) => selectedCase({ key: file.file, name: file.file, file: file.file }, only)),
+      ];
     },
   };
 }

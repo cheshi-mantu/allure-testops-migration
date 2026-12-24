@@ -175,14 +175,14 @@ export class HttpClient {
     delete this.headers[name];
   }
 
-  async upload<T>(path: string, query: Query, files: { field: string; name: string; data: Buffer; contentType: string }[]): Promise<T> {
+  async upload<T>(path: string, query: Query, files: { field: string; name: string; data: Buffer; contentType: string }[], method: "POST" | "PUT" = "POST"): Promise<T> {
     // FormData cannot be replayed after a failed attempt, so build a fresh one for each try.
     const response = await this.send(this.url(path, query), () => {
       const form = new FormData();
       for (const file of files) {
         form.append(file.field, new Blob([new Uint8Array(file.data)], { type: file.contentType }), file.name);
       }
-      return { method: "POST", body: form, headers: { Accept: "application/json" } };
+      return { method, body: form, headers: { Accept: "application/json" } };
     }, true);
     const text = await response.text();
     return (text ? JSON.parse(text) : undefined) as T;

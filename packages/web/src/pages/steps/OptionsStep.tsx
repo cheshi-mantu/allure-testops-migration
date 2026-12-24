@@ -1,10 +1,12 @@
 import { Alert, Card, NumberInput, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { isFileSource, type MigrationOptions } from "@atm/shared";
+import { isFileSource, type GherkinSource, type MigrationOptions } from "@atm/shared";
 import { useProfile } from "../../components/ProfileContext";
 
 export function OptionsStep() {
   const { profile, update, testops } = useProfile();
+  const queryClient = useQueryClient();
   const options = profile.options;
   // Integrations of the target project, for test keys.
   const projectChosen = Boolean(profile.testops.scope.projectId);
@@ -15,9 +17,10 @@ export function OptionsStep() {
   }, [profile.source, projectChosen, testops]);
   const integrations = testops.data?.integrations ?? [];
   const chosenIntegration = options.testKeyIntegrationId;
-  // A file source: CSV or XML.
+  // A file source: CSV, XML or feature files.
   const csv = isFileSource(profile.source);
   const xml = profile.source === "xml";
+  const gherkin = profile.source === "gherkin";
   const xray = profile.source === "xray";
   const qase = profile.source === "qase";
   const alm = profile.source === "alm";
@@ -43,7 +46,9 @@ export function OptionsStep() {
             label="Migration tag prefix"
             withAsterisk
             description={
-              csv
+              gherkin
+                ? `Every case gets the tag "${prefixShown}:<id>", where the id is made of the feature, rule and scenario names. Reruns find cases by this tag and update them, also after a file was moved. A renamed scenario becomes a new case. Use different prefixes for different sets of feature files.`
+                : csv
                 ? `Every case gets the tag "${prefixShown}:<case id>". Reruns find cases by this tag and update them.`
                 : copy
                   ? `Every case gets the tag "${prefixShown}:<id of the case in the source>", e.g. "${prefixShown}:12344". Reruns find cases by this tag and update them.`
@@ -57,14 +62,14 @@ export function OptionsStep() {
                   ? `Every case gets the tag "${prefixShown}:<issue key>", e.g. "${prefixShown}:calc-12". Reruns find cases by this tag and update them.`
                   : `Every case gets the tag "${prefixShown}:<TestRail id>". Reruns find cases by this tag and update them. Keep "testrail" to continue a migration made with the previous migration tool.`
             }
-            placeholder={xml ? "e.g. xml-regression" : csv ? "e.g. csv-regression" : xray ? "xray" : squad ? "squad" : zephyr ? "zephyr" : qase ? "qase" : alm ? "alm" : copy ? "old_id" : "testrail"}
+            placeholder={gherkin ? "gherkin" : xml ? "e.g. xml-regression" : csv ? "e.g. csv-regression" : xray ? "xray" : squad ? "squad" : zephyr ? "zephyr" : qase ? "qase" : alm ? "alm" : copy ? "old_id" : "testrail"}
             value={options.migrationTagPrefix}
             error={prefixMissing ? "Enter a prefix. Without it migrated cases cannot be found again, so the migration cannot start." : undefined}
             onChange={(e) => set("migrationTagPrefix", e.currentTarget.value.trim())}
           />
           <TextInput
             label="Additional tag"
-            description={`Optional tag added to every migrated case, e.g. “from-${xray ? "xray" : squad ? "squad" : zephyr ? "zephyr" : qase ? "qase" : alm ? "alm" : xml ? "xml" : csv ? "csv" : "testrail"}”.`}
+            description={`Optional tag added to every migrated case, e.g. “from-${gherkin ? "gherkin" : xray ? "xray" : squad ? "squad" : zephyr ? "zephyr" : qase ? "qase" : alm ? "alm" : xml ? "xml" : csv ? "csv" : "testrail"}”.`}
             value={options.additionalTag}
             onChange={(e) => set("additionalTag", e.currentTarget.value)}
           />
@@ -105,13 +110,27 @@ export function OptionsStep() {
 
       <Card withBorder>
         <Stack>
-          <Title order={4}>Text</Title>
+          <Title order={4}>{gherkin ? "Scenarios" : "Text"}</Title>
+          {gherkin && (
+            <Radio.Group
+              label="Steps of a Background"
+              description="A background runs before every scenario of its feature or rule."
+              value={profile.gherkin.background}
+              onChange={(value) => update((p) => void (p.gherkin.background = value as GherkinSource["background"]))}
+            >
+              <Stack gap={6} mt="xs">
+                <Radio value="steps" label="First steps of every scenario" />
+                <Radio value="shared" label="A shared step" description="One shared step per background, used by all scenarios of the feature or rule." />
+                <Radio value="precondition" label="Precondition of the test case" description="The steps become a list; tables and doc strings are shown under their step." />
+              </Stack>
+            </Radio.Group>
+          )}
           {copy && (
             <Text size="sm" c="dimmed">
               Text is Markdown in both Allure TestOps instances and is copied as it is; images in text point to the copied files.
             </Text>
           )}
-          {!jiraIssues && !copy && !alm && !zephyr && (
+          {!jiraIssues && !copy && !alm && !zephyr && !gherkin && (
           <Radio.Group
             label={csv ? "Text format" : qase ? "Qase text format" : "TestRail text format"}
             description={xml ? "Text in the file may be Markdown or HTML." : csv ? "Text cells may hold Markdown or HTML." : qase ? "Qase keeps text as Markdown; text written in an older editor may be HTML." : "Newer TestRail versions store HTML; older ones use Markdown."}
@@ -160,17 +179,34 @@ export function OptionsStep() {
           {!copy && (
           <Radio.Group
             label="Tables of Gherkin Examples"
-            description="The table under Examples: of a Scenario Outline, in any text mapped to the scenario."
-            value={options.gherkinExamples}
-            onChange={(value) => set("gherkinExamples", value as MigrationOptions["gherkinExamples"])}
+            description={gherkin ? "The tables under Examples: of a Scenario Outline." : "The table under Examples: of a Scenario Outline, in any text mapped to the scenario."}
+            value={gherkin && profile.gherkin.outlines === "rows" ? "rows" : options.gherkinExamples}
+            onChange={(value) => {
+              const outlines: GherkinSource["outlines"] = value === "rows" ? "rows" : "one";
+              if (profile.gherkin.outlines !== outlines) {
+                update((p) => void (p.gherkin.outlines = outlines));
+                // Other test cases: names, counts and tags are read again.
+                queryClient.removeQueries({ queryKey: ["discovery", "source", profile.id] });
+              }
+              if (value !== "rows") {
+                set("gherkinExamples", value as MigrationOptions["gherkinExamples"]);
+              }
+            }}
           >
             <Stack gap={6} mt="xs">
-              <Radio value="attachment" label="A Markdown file of the Examples step" description="The table stays one table, attached to the step that says Examples." />
+              <Radio value="attachment" label={gherkin ? "One test case, the table is a Markdown file of the Examples step" : "A Markdown file of the Examples step"} description="The table stays one table, attached to the step that says Examples." />
               <Radio
                 value="examples"
-                label="Examples of the test case"
+                label={gherkin ? "One test case with parameters" : "Examples of the test case"}
                 description="Every row becomes an example with the column titles as parameter names; the Examples step is left out of the scenario."
               />
+              {gherkin && (
+                <Radio
+                  value="rows"
+                  label="A separate test case for every row"
+                  description="The values of the row stand in the name, the steps, the tables and the doc strings. If you change this after a migration, the test cases created before stay in the project."
+                />
+              )}
             </Stack>
           </Radio.Group>
           )}

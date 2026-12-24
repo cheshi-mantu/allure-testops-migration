@@ -12,6 +12,8 @@ export function newProfile(id: string, name: string, now = new Date(), source: S
       ? { options: { migrationTagPrefix: "csv", selfLink: false }, structure: { treeName: "CSV sections" } }
       : source === "xml"
         ? { options: { migrationTagPrefix: "xml", selfLink: false }, structure: { treeName: "XML sections" } }
+        : source === "gherkin"
+          ? { options: { migrationTagPrefix: "gherkin", selfLink: false, gherkinExamples: "examples" }, structure: { treeName: "Feature files" } }
         : source === "xray"
           ? { options: { migrationTagPrefix: "xray" }, structure: { treeName: "Xray folders" } }
           : source === "zephyr"
@@ -42,6 +44,15 @@ export function allowedTargets(field: TestRailFieldInfo): FieldTarget["kind"][] 
 }
 
 function targetsOf(field: TestRailFieldInfo): FieldTarget["kind"][] {
+  if (field.systemName === "gherkin:allureId") {
+    return ["allureId", "sourceId", "tag", "customField"];
+  }
+  if (field.systemName.startsWith("gherkin:link:")) {
+    return ["issue", "link", "tag", "customField"];
+  }
+  if (field.systemName.startsWith("gherkin:key:")) {
+    return ["tag", "customField", "sourceId", "issue", "link", "layer", "status", "owner", "role"];
+  }
   switch (field.kind) {
     case "column":
       return [

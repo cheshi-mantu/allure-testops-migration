@@ -2,6 +2,7 @@ import type { FieldMapping, PlannedAttachment, PlannedCase, PlannedNote, Planned
 import { mapSectionPath, splitValue } from "@atm/shared";
 import { note } from "../convert/notes.js";
 import { examplesSink, type ExamplesSink } from "../convert/examples.js";
+import { gherkinTextSteps } from "../convert/gherkin.js";
 import { buildStep, inlineAttachment, textSteps } from "../convert/steps.js";
 import { migrationTag } from "../convert/transform.js";
 import { JiraCatalog, mappedJiraValues } from "../jira/catalog.js";
@@ -90,9 +91,9 @@ export function xraySteps(steps: XrayStep[], context: XrayContext, useSharedStep
   return result;
 }
 
-/** A Cucumber scenario as steps, one per line; Examples tables stay with the line before them. */
+/** A Cucumber scenario as steps; text the Gherkin parser refuses becomes one step per line. */
 function gherkinSteps(gherkin: string, examples: ExamplesSink): PlannedStep[] {
-  return textSteps(gherkin.replace(/^\s*#.*$/gm, ""), "lines", MARKDOWN, examples);
+  return gherkinTextSteps(gherkin, examples) ?? textSteps(gherkin.replace(/^\s*#.*$/gm, ""), "lines", MARKDOWN, examples);
 }
 
 /**

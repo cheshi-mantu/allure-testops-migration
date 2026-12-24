@@ -20,7 +20,7 @@ import { notifications } from "@mantine/notifications";
 import { IconDownload, IconPlayerPlay, IconPlayerStop, IconTestPipe, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isFileSource, runContextChanges, SECRET_MASK, type Profile, type RunLogEntry, type RunSummary } from "@atm/shared";
+import { isFileSource, sourceFileId, runContextChanges, SECRET_MASK, type Profile, type RunLogEntry, type RunSummary } from "@atm/shared";
 import { api, errorText } from "../../api/client";
 import { useProfile } from "../../components/ProfileContext";
 import { FixButton, ProblemList } from "../../components/Problems";
@@ -106,6 +106,18 @@ function problems(profile: Profile): string[] {
     const names = profile.fields.filter((m) => m.target.kind === "name").length;
     if (names !== 1) {
       list.push("Map exactly one column to the test case name (Columns).");
+    }
+    return list;
+  }
+  if (profile.source === "gherkin") {
+    if (!profile.gherkin.fileId) {
+      list.push("Choose the feature files (Feature files).");
+    }
+    if (!profile.testops.scope.projectId) {
+      list.push("Choose the Allure TestOps project (Project).");
+    }
+    if (!profile.fields.some((m) => m.target.kind === "scenario")) {
+      list.push("Map the steps to the scenario (Fields). If the Fields step was never opened, open it once: it reads the feature files.");
     }
     return list;
   }
@@ -211,13 +223,13 @@ function warnings(profile: Profile, sourceDepth: number | null): string[] {
     if (!profile.csv.withoutPath) {
       list.push("No section path column is chosen, so cases will not be grouped into sections.");
     }
-  } else if ((profile.source === "xml" && sourceDepth === 0) || profile.source === "squad") {
-    // No structure to keep: the cases of the file are not inside named elements, Zephyr Squad tests have no folders.
+  } else if (((profile.source === "xml" || profile.source === "gherkin") && sourceDepth === 0) || profile.source === "squad") {
+    // No structure to keep: the cases of the file are not inside named elements, the feature files are in one folder, Zephyr Squad tests have no folders.
   } else if (!profile.structure.levels.some(Boolean) && !profile.structure.suiteField) {
     list.push(
       profile.source === "xray"
         ? "No folder level is mapped, so the folders of the test repository will not be kept."
-        : profile.source === "zephyr" || profile.source === "alm"
+        : profile.source === "zephyr" || profile.source === "alm" || profile.source === "gherkin"
         ? "No folder level is mapped, so the folders will not be kept."
         : "No suite or section level is mapped, so the source structure will not be kept.",
     );
@@ -281,7 +293,7 @@ export function RunStep() {
   const queryClient = useQueryClient();
   const runs = useQuery({ queryKey: ["runs", profile.id], queryFn: () => api.runs(profile.id), refetchInterval: 10_000 });
   const files = useQuery({ queryKey: ["files"], queryFn: api.files, enabled: isFileSource(profile.source) });
-  const fileId = profile.source === "xml" ? profile.xml.fileId : profile.csv.fileId;
+  const fileId = sourceFileId(profile);
   const currentFileName = files.data?.find((f) => f.id === fileId)?.name ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -495,11 +507,18 @@ export function RunStep() {
       <Modal opened={confirm} onClose={() => setConfirm(false)} title="Start the migration?">
         <Stack>
           <Text size="sm">
-            Test cases and custom fields{profile.source === "xml" && profile.xml.files.download ? " and attachments" : isFileSource(profile.source) ? "" : ", shared steps and attachments"} will be created or updated in{" "}
+            {profile.source === "gherkin"
+              ? `Test cases, custom fields${profile.gherkin.background === "shared" ? ", shared steps" : ""} and attachments`
+              : profile.source === "xml" && profile.xml.files.download
+                ? "Test cases, custom fields and attachments"
+                : isFileSource(profile.source)
+                  ? "Test cases and custom fields"
+                  : "Test cases, custom fields, shared steps and attachments"}{" "}
+            will be created or updated in{" "}
             {profile.source === "testops"
               ? `the target projects ${profile.testopsSource.projects.map((p) => `"${p.targetName}"`).join(", ")}; projects that do not exist yet are created.`
               : `Allure TestOps project #${profile.testops.scope.projectId}.`}{" "}
-            {profile.source === "testrail" ? "TestRail is only read." : profile.source === "xray" ? "Jira and Xray are only read." : profile.source === "zephyr" ? "Zephyr and Jira are only read." : profile.source === "squad" ? "Jira and Zephyr Squad are only read." : profile.source === "qase" ? "Qase is only read." : profile.source === "alm" ? "ALM is only read." : profile.source === "testops" ? "The source Allure TestOps is only read." : "The file is not changed."}
+            {profile.source === "testrail" ? "TestRail is only read." : profile.source === "xray" ? "Jira and Xray are only read." : profile.source === "zephyr" ? "Zephyr and Jira are only read." : profile.source === "squad" ? "Jira and Zephyr Squad are only read." : profile.source === "qase" ? "Qase is only read." : profile.source === "alm" ? "ALM is only read." : profile.source === "testops" ? "The source Allure TestOps is only read." : profile.source === "gherkin" ? "The feature files are not changed." : "The file is not changed."}
           </Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setConfirm(false)}>

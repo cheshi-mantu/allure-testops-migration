@@ -2,6 +2,8 @@
  * Data shapes exchanged between the server and the UI.
  */
 
+import type { GherkinPlace } from "./structure.js";
+
 export interface NamedId {
   id: number;
   name: string;
@@ -88,7 +90,7 @@ export interface SuiteStructure {
 
 /** What the mapping screens show about the source: structure, fields and sample cases. */
 export interface SourceDiscovery {
-  source: "testrail" | "csv" | "xray" | "zephyr" | "squad" | "xml" | "qase" | "alm" | "testops";
+  source: "testrail" | "csv" | "xray" | "zephyr" | "squad" | "xml" | "gherkin" | "qase" | "alm" | "testops";
   project: NamedId & { suiteMode: number };
   suites: NamedId[];
   structure: SuiteStructure[];
@@ -111,6 +113,13 @@ export interface SourceDiscovery {
     /** Columns that look like a section path, for the path column picker. */
     pathCandidates: { column: string; separator: string }[];
     stepFormat: string | null;
+  };
+  /** Gherkin only: the features and rules, which are mapped apart from the folders in `levels`. */
+  gherkin?: {
+    features: { count: number; examples: string[] };
+    rules: { count: number; examples: string[] };
+    /** Places with the deepest folders first, for the examples of the mapping. */
+    places: GherkinPlace[];
   };
   sampledCases: number;
   sampleCaseIds: { id: string; name: string }[];
@@ -146,6 +155,24 @@ export interface XmlFilePreview {
   fieldCount: number;
   /** First cases, to check the reading at a glance. */
   sample: { line: number; id: string; name: string; path: string[]; steps: number }[];
+  warnings: string[];
+}
+
+/** What a set of feature files holds, as the current settings read it. */
+export interface GherkinPreview {
+  fileCount: number;
+  caseCount: number;
+  /** Scenarios with Examples. */
+  outlineCount: number;
+  /** Folders all files share; they are left out of the structure. */
+  commonFolder: string;
+  /** Files of other types and feature files in skipped folders. */
+  otherFiles: number;
+  skippedFiles: number;
+  /** Files the Gherkin parser refuses. */
+  broken: { file: string; line: number; message: string }[];
+  /** First scenarios, to check the reading at a glance. `path`: folders, feature, rule. */
+  sample: { id: string; name: string; path: string[]; file: string; line: number; steps: number }[];
   warnings: string[];
 }
 
@@ -355,8 +382,8 @@ export interface RunLogEntry {
 export interface ProfileListItem {
   id: string;
   name: string;
-  source: "testrail" | "csv" | "xray" | "zephyr" | "squad" | "xml" | "qase" | "alm" | "testops";
-  /** CSV and XML: name of the chosen file. */
+  source: "testrail" | "csv" | "xray" | "zephyr" | "squad" | "xml" | "gherkin" | "qase" | "alm" | "testops";
+  /** File sources: name of the chosen file. */
   fileName: string | null;
   updatedAt: string;
   testrailEndpoint: string;

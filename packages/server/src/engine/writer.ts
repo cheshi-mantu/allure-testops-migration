@@ -18,6 +18,8 @@ export interface WriteResult {
 interface Uploader {
   existing(): Promise<ToAttachment[]>;
   upload(name: string, data: Buffer, contentType: string): Promise<ToAttachment>;
+  read(id: number): Promise<{ data: Buffer }>;
+  replace(id: number, name: string, data: Buffer, contentType: string): Promise<void>;
 }
 
 /**
@@ -135,6 +137,8 @@ export class TestOpsWriter {
     const uploader: Uploader = {
       existing: () => this.testops.testCaseAttachments(testCase.id),
       upload: (name, data, type) => this.testops.uploadTestCaseAttachment(testCase.id, name, data, type),
+      read: (id) => this.testops.testCaseAttachmentContent(id),
+      replace: (id, name, data, type) => this.testops.replaceTestCaseAttachmentContent(id, name, data, type),
     };
     const uploaded = await this.uploadAll(this.collectAttachments(planned), source, uploader, log);
     if (this.downloadsFiles) {
@@ -414,11 +418,21 @@ export class TestOpsWriter {
       }
       const known = await this.existingCache.get(uploader)!;
       let target = known.find((a) => a.name === fileName);
+      const added = !target;
       if (!target) {
         target = await this.op("upload attachments", () => uploader.upload(fileName, data, contentType));
         known.push(target);
       }
       uploaded.set(key, target);
+      if (!added && attachment.sourceId === null) {
+        // Files made from the text of a step (tables, JSON) keep their names while their content changes in the source.
+        const { id } = target;
+        await this.op("upload attachments", async () => {
+          if (!(await uploader.read(id)).data.equals(data)) {
+            await uploader.replace(id, fileName, data, contentType);
+          }
+        });
+      }
     } catch (error) {
       if (attachment.sourceId !== null && !(error instanceof OperationFailed)) {
         // The source could not deliver the file.
@@ -520,6 +534,8 @@ export class TestOpsWriter {
     const uploader: Uploader = {
       existing: () => this.testops.sharedStepAttachments(target.id),
       upload: (fileName, data, type) => this.testops.uploadSharedStepAttachment(target.id, fileName, data, type),
+      read: (id) => this.testops.sharedStepAttachmentContent(id),
+      replace: (id, fileName, data, type) => this.testops.replaceSharedStepAttachmentContent(id, fileName, data, type),
     };
     const uploaded = await this.uploadAll([...stepAttachments(planned), ...(shared.attachments ?? [])], this.assets.attachments(null), uploader, log);
     await this.testops.clearSharedStepScenario(target.id);

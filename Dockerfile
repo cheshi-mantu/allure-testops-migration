@@ -14,6 +14,8 @@ RUN npm run build
 
 # ---------------------------------------------------------------- test (used by dev-compose.yml)
 FROM build AS test
+# Fixtures of the feature file tests.
+COPY dev/gherkin-samples dev/gherkin-samples
 CMD ["npm", "test"]
 
 # ---------------------------------------------------------------- fake TestRail and Allure TestOps (used by dev-compose.yml)

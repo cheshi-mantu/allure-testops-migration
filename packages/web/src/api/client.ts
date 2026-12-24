@@ -3,6 +3,7 @@ import type {
   FixLink,
   NamedId,
   CsvFilePreview,
+  GherkinPreview,
   XmlFilePreview,
   PlannedCase,
   Profile,
@@ -80,6 +81,7 @@ export const api = {
   discoverSource: (id: string) => request<SourceDiscovery>("POST", `/api/profiles/${id}/source/discover`),
   csvPreview: (id: string) => request<CsvFilePreview>("GET", `/api/profiles/${id}/csv/preview`),
   xmlPreview: (id: string) => request<XmlFilePreview>("GET", `/api/profiles/${id}/xml/preview`),
+  gherkinPreview: (id: string) => request<GherkinPreview>("GET", `/api/profiles/${id}/gherkin/preview`),
 
   files: () => request<StoredFileInfo[]>("GET", "/api/files"),
   uploadFile: async (file: File) => {
