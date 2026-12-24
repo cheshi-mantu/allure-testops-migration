@@ -9,6 +9,9 @@ import {
   ProfileSchema,
   restoreSecrets,
   SOURCES,
+  isFileSource,
+  sourceFileId,
+  type GherkinPreview,
   type CsvFilePreview,
   type PlannedCase,
   type StoredFileInfo,
@@ -43,6 +46,7 @@ import { transformSquadCase } from "../squad/transform.js";
 import { discoverQase, loadQaseContext, parseQaseCaseId, readQaseCase } from "../qase/discovery.js";
 import { QaseClient } from "../qase/client.js";
 import { suitePath, transformQaseCase } from "../qase/transform.js";
+import { discoverGherkin, previewGherkin } from "../gherkin/source.js";
 import { checkXmlFiles, discoverXml, previewXml } from "../xml/source.js";
 import { discoverXray, loadXrayContext, readCalledTests, readXrayCase } from "../xray/discovery.js";
 import { transformXrayCase } from "../xray/transform.js";
@@ -65,7 +69,7 @@ function newId(): string {
 export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<void> {
   const { profiles, runs, runner, files } = deps;
 
-  app.addContentTypeParser(["application/octet-stream", "text/csv", "application/vnd.ms-excel", "text/xml", "application/xml"], { parseAs: "buffer", bodyLimit: MAX_UPLOAD_BYTES }, (_request, body, done) =>
+  app.addContentTypeParser(["application/octet-stream", "text/csv", "application/vnd.ms-excel", "text/xml", "application/xml", "application/zip"], { parseAs: "buffer", bodyLimit: MAX_UPLOAD_BYTES }, (_request, body, done) =>
     done(null, body),
   );
 
@@ -122,7 +126,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
         id: profile.id,
         name: profile.name,
         source: profile.source,
-        fileName: fileNames.get((profile.source === "xml" ? profile.xml.fileId : profile.csv.fileId) ?? "") ?? null,
+        fileName: fileNames.get(sourceFileId(profile) ?? "") ?? null,
         updatedAt: profile.updatedAt,
         testrailEndpoint: profile.testrail.connection.endpoint,
         xrayProject: profile.xray.scope.projectKey,
@@ -289,6 +293,8 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
         return discoverCsv(profile, files);
       case "xml":
         return discoverXml(profile, files);
+      case "gherkin":
+        return discoverGherkin(profile, files);
       case "xray":
         return discoverXray(profile);
       case "qase":
@@ -315,7 +321,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     return list.map((file) => ({
       ...file,
       usedBy: all
-        .filter((p) => (p.source === "csv" && p.csv.fileId === file.id) || (p.source === "xml" && p.xml.fileId === file.id))
+        .filter((p) => sourceFileId(p) === file.id)
         .map((p) => ({ id: p.id, name: p.name })),
     }));
   };
@@ -359,6 +365,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     };
   });
   app.get<{ Params: { id: string } }>("/api/profiles/:id/xml/preview", async (request): Promise<XmlFilePreview> => previewXml(await load(request.params.id), files));
+  app.get<{ Params: { id: string } }>("/api/profiles/:id/gherkin/preview", async (request): Promise<GherkinPreview> => previewGherkin(await load(request.params.id), files));
   app.post<{ Params: { id: string } }>("/api/profiles/:id/testops/discover", async (request) => discoverTestOps(await load(request.params.id)));
 
   app.get<{ Params: { id: string }; Querystring: { name?: string } }>("/api/profiles/:id/testops/cf-values", async (request) => {
@@ -380,7 +387,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
   app.post<{ Params: { id: string } }>("/api/profiles/:id/preview", async (request): Promise<PlannedCase & { linkedCaseIds: string[] }> => {
     const { caseId: rawId } = z.object({ caseId: z.coerce.string().trim().min(1) }).parse(request.body);
     const profile = await load(request.params.id);
-    if (profile.source === "csv" || profile.source === "xml") {
+    if (isFileSource(profile.source)) {
       const source = await prepareSource(profile, { files }, () => undefined);
       const cases = await source.readCases(() => undefined, () => false);
       const wanted = rawId.toLowerCase();

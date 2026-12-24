@@ -3,6 +3,7 @@ import { mapSectionPath, splitValue } from "@atm/shared";
 import { ATTACHMENT_SCHEME, convertText } from "../convert/markup.js";
 import { examplesSink, type ExamplesSink } from "../convert/examples.js";
 import { note } from "../convert/notes.js";
+import { gherkinTextSteps } from "../convert/gherkin.js";
 import { buildStep, inlineAttachment, textSteps } from "../convert/steps.js";
 import { migrationTag } from "../convert/transform.js";
 import type { ZephyrAssets } from "./assets.js";
@@ -175,14 +176,14 @@ export function zephyrSteps(item: ZephyrCase, context: ZephyrContext, useSharedS
   return result;
 }
 
-/** The test script as steps: a BDD scenario line by line, plain text as the scenario option says. */
+/** The test script as steps: a BDD scenario step by step, plain text as the scenario option says. */
 function scriptSteps(item: ZephyrCase, context: ZephyrContext, examples: ExamplesSink): PlannedStep[] {
   const script = item.script;
   if (!script?.text.trim()) {
     return [];
   }
   if (script.type === "bdd") {
-    return textSteps(script.text.replace(/^\s*#.*$/gm, ""), "lines", { format: "markdown" }, examples);
+    return gherkinTextSteps(script.text, examples) ?? textSteps(script.text.replace(/^\s*#.*$/gm, ""), "lines", { format: "markdown" }, examples);
   }
   return textSteps(prepareHtml(script.text, item, context.assets), context.profile.options.textSteps, AUTO, examples);
 }

@@ -25,6 +25,7 @@ import {
   IconEye,
   IconFileCode,
   IconFileSpreadsheet,
+  IconFolder,
   IconHierarchy2,
   IconListDetails,
   IconPlayerPlay,
@@ -164,6 +165,35 @@ const XML_STEPS: StepDef[] = [
     description: "Fields of the file → Allure TestOps",
     icon: <IconListDetails size={16} />,
     done: (p) => p.fields.some((m) => m.target.kind === "name"),
+    render: () => <FieldsStep />,
+  },
+];
+
+const GHERKIN_STEPS: StepDef[] = [
+  { ...CSV_STEPS[0]!, description: "Allure TestOps access" },
+  {
+    key: "file",
+    label: "Feature files",
+    description: "Folder, ZIP archive or one file",
+    icon: <IconFolder size={16} />,
+    done: (p) => Boolean(p.gherkin.fileId),
+    render: () => <FileStep />,
+  },
+  CSV_STEPS[2]!,
+  {
+    key: "structure",
+    label: "Folders",
+    description: "Folders, features, rules → custom fields",
+    icon: <IconHierarchy2 size={16} />,
+    done: (p) => p.structure.levels.some(Boolean),
+    render: () => <StructureStep />,
+  },
+  {
+    key: "fields",
+    label: "Fields",
+    description: "Steps, text, tags → Allure TestOps",
+    icon: <IconListDetails size={16} />,
+    done: (p) => p.fields.some((m) => m.target.kind !== "ignore"),
     render: () => <FieldsStep />,
   },
 ];
@@ -398,7 +428,7 @@ const COMMON_STEPS: StepDef[] = [
 ];
 
 function stepsFor(profile: Profile): StepDef[] {
-  const sourceSteps = profile.source === "csv" ? CSV_STEPS : profile.source === "xml" ? XML_STEPS : profile.source === "xray" ? XRAY_STEPS : profile.source === "zephyr" ? ZEPHYR_STEPS : profile.source === "squad" ? SQUAD_STEPS : profile.source === "qase" ? QASE_STEPS : profile.source === "alm" ? ALM_STEPS : profile.source === "testops" ? TESTOPS_SOURCE_STEPS : TESTRAIL_STEPS;
+  const sourceSteps = profile.source === "csv" ? CSV_STEPS : profile.source === "xml" ? XML_STEPS : profile.source === "gherkin" ? GHERKIN_STEPS : profile.source === "xray" ? XRAY_STEPS : profile.source === "zephyr" ? ZEPHYR_STEPS : profile.source === "squad" ? SQUAD_STEPS : profile.source === "qase" ? QASE_STEPS : profile.source === "alm" ? ALM_STEPS : profile.source === "testops" ? TESTOPS_SOURCE_STEPS : TESTRAIL_STEPS;
   return [...sourceSteps, ...COMMON_STEPS];
 }
 

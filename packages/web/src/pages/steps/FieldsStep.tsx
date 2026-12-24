@@ -194,6 +194,7 @@ function FieldsEditor() {
   const qase = profile.source === "qase";
   const alm = profile.source === "alm";
   const zephyr = profile.source === "zephyr";
+  const gherkin = profile.source === "gherkin";
   const squad = profile.source === "squad";
   const longText = (f: TestRailFieldInfo) => ["text", "steps", "url"].includes(f.kind);
   const groups: { title: string; hint: string; fields: TestRailFieldInfo[] }[] = csv
@@ -206,6 +207,29 @@ function FieldsEditor() {
           fields: visible,
         },
       ]
+    : gherkin
+      ? [
+          {
+            title: "Steps and text",
+            hint: "Steps keep their keywords. A table or a doc string (JSON, XML, text) becomes a file of its step. The background is set on the Options step.",
+            fields: visible.filter(longText),
+          },
+          {
+            title: "Tags",
+            hint: "Tags of the feature, the rule and the scenario together. Tags are written in lower case.",
+            fields: visible.filter((f) => ["gherkin:tags", "gherkin:exampleTags"].includes(f.systemName)),
+          },
+          {
+            title: "Metadata in tags",
+            hint: "Tags with a value: Allure labels, links and ids, and any @name:value or @name=value. Each value can be renamed or skipped.",
+            fields: visible.filter((f) => /^gherkin:(allureId$|label:|link:|key:)/.test(f.systemName)),
+          },
+          {
+            title: "File",
+            hint: "The description of every case ends with the path of its file and the names of the feature, the rule and the scenario. Map the path here only to keep it in another place too.",
+            fields: visible.filter((f) => f.systemName === "gherkin:file"),
+          },
+        ]
     : xray || squad
       ? [
           {
@@ -289,6 +313,8 @@ function FieldsEditor() {
         <Text c="dimmed" maw={720}>
           {csv
             ? `Choose where each ${unit} goes. Examples and counts come from all ${discovery.sampledCases} case(s) of the file.`
+            : gherkin
+              ? `Choose where each part of a scenario goes: steps, descriptions, tags and the metadata in tags. Examples and counts come from all ${discovery.sampledCases} scenario(s).`
             : xray
               ? `Choose where each attribute of the Xray tests goes: Xray details and every Jira field used by the tests. Examples and counts come from ${discovery.sampledCases} sampled test(s).`
               : squad
@@ -423,13 +449,13 @@ function FieldRow({
                 ? `Filled in ${field.filledCount} row(s)`
                 : "Empty in every row"
               : field.filledCount
-                ? `Filled in ${field.filledCount} of ${sampled} sampled ${profile.source === "xray" || profile.source === "squad" ? "tests" : profile.source === "zephyr" ? "test cases" : "cases"}`
-                : `Empty in all sampled ${profile.source === "xray" || profile.source === "squad" ? "tests" : profile.source === "zephyr" ? "test cases" : "cases"}`}
+                ? `Filled in ${field.filledCount} of ${sampled} ${profile.source === "gherkin" ? "" : "sampled "}${profile.source === "gherkin" ? "scenarios" : profile.source === "xray" || profile.source === "squad" ? "tests" : profile.source === "zephyr" ? "test cases" : "cases"}`
+                : `Empty in all ${profile.source === "gherkin" ? "" : "sampled "}${profile.source === "gherkin" ? "scenarios" : profile.source === "xray" || profile.source === "squad" ? "tests" : profile.source === "zephyr" ? "test cases" : "cases"}`}
           </Text>
           {field.examples.length > 0 && (
             <Stack gap={2} mt={6}>
               <Text size="xs" c="dimmed">
-                {field.examples.length > 1 ? `Examples from different ${field.kind === "column" && profile.source === "csv" ? "rows" : "cases"}` : "Example"}
+                {field.examples.length > 1 ? `Examples from different ${field.kind === "column" && profile.source === "csv" ? "rows" : profile.source === "gherkin" ? "scenarios" : "cases"}` : "Example"}
                 {field.examples.some((example) => example.includes("↵")) ? ", ↵ is a line break inside a value:" : ":"}
               </Text>
               {field.examples.map((example) => (
@@ -524,8 +550,9 @@ function FieldRow({
             )}
             {target.kind === "allureId" && (
               <Text size="xs" c="dimmed">
-                Only for files exported from this Allure TestOps project: the case with this id is updated. Leave the {xml ? "field" : "column"} unmapped when
-                importing into another project.
+                {profile.source === "gherkin"
+                  ? "Only when the ids in the tags are test cases of the chosen project: the case with this id is updated. For another project choose \"Do not migrate\"."
+                  : `Only for files exported from this Allure TestOps project: the case with this id is updated. Leave the ${xml ? "field" : "column"} unmapped when importing into another project.`}
               </Text>
             )}
             {target.kind === "status" && (
@@ -679,7 +706,7 @@ function ValueTable({
     <Table mt="sm" verticalSpacing={4}>
       <Table.Thead>
         <Table.Tr>
-          <Table.Th>{profile.source === "csv" ? "CSV value" : profile.source === "xml" ? "Value in the file" : profile.source === "xray" ? "Jira or Xray value" : profile.source === "qase" ? "Qase value" : profile.source === "alm" ? "ALM value" : profile.source === "zephyr" ? "Zephyr value" : profile.source === "squad" ? "Jira or Zephyr Squad value" : "TestRail value"}</Table.Th>
+          <Table.Th>{profile.source === "csv" ? "CSV value" : profile.source === "gherkin" ? "Value in the tag" : profile.source === "xml" ? "Value in the file" : profile.source === "xray" ? "Jira or Xray value" : profile.source === "qase" ? "Qase value" : profile.source === "alm" ? "ALM value" : profile.source === "zephyr" ? "Zephyr value" : profile.source === "squad" ? "Jira or Zephyr Squad value" : "TestRail value"}</Table.Th>
           <Table.Th w={90}>In sample</Table.Th>
           <Table.Th w="45%">Allure TestOps value</Table.Th>
           <Table.Th w={90}>Skip</Table.Th>

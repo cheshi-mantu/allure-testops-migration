@@ -10,6 +10,7 @@ import {
   type Profile,
   type RunLogEntry,
   type RunSummary,
+  sourceFileId,
 } from "@atm/shared";
 import { sharedRateLimiter, type RateLimiter } from "../http/rateLimiter.js";
 import { requireProjects, sourceClient } from "../fromtestops/source.js";
@@ -223,7 +224,7 @@ export class Run {
 
   private async work() {
     const profile = this.profile;
-    const fileId = profile.source === "csv" ? profile.csv.fileId : profile.source === "xml" ? profile.xml.fileId : null;
+    const fileId = sourceFileId(profile);
     if (fileId) {
       const file = (await this.deps.files.list().catch(() => [])).find((f) => f.id === fileId);
       if (file) {
@@ -235,6 +236,8 @@ export class Run {
         ? "Reading the CSV file"
         : profile.source === "xml"
           ? "Reading the XML file"
+          : profile.source === "gherkin"
+            ? "Reading the feature files"
           : profile.source === "xray"
             ? "Connecting to Jira and Xray"
             : profile.source === "zephyr"
@@ -466,7 +469,7 @@ export class Run {
 
     this.checkCancelled();
     this.phase("Preparing custom fields and tree");
-    await this.prepareStructure(testops, targets, projectId);
+    await this.prepareStructure(testops, targets, projectId, source);
 
     this.checkCancelled();
     this.phase("Migrating test cases");
@@ -755,7 +758,7 @@ export class Run {
         }
       }
     }
-    if (this.profile.structure.createTree && this.structureFieldNames().length > 0) {
+    if (this.profile.structure.createTree && this.structureFieldNames(source).length > 0) {
       const exists = target.trees.some((tree) => tree.name === this.profile.structure.treeName);
       this.log("info", exists ? `Tree "${this.profile.structure.treeName}" already exists and is kept.` : `Tree "${this.profile.structure.treeName}" will be created.`);
     }
@@ -781,7 +784,10 @@ export class Run {
   }
 
   /** Custom fields of the suite and section levels; none for a CSV file without a section path column. */
-  private structureFieldNames(): string[] {
+  private structureFieldNames(source: PreparedSource): string[] {
+    if (source.structureFields) {
+      return source.structureFields;
+    }
     const structure = this.profile.structure;
     if (this.profile.source === "csv" && !this.profile.csv.pathColumn) {
       return [];
@@ -790,9 +796,9 @@ export class Run {
   }
 
   /** Creates the structure custom fields up front and the tree built from them. */
-  private async prepareStructure(testops: TestOpsClient, targets: TargetResolver, projectId: number) {
+  private async prepareStructure(testops: TestOpsClient, targets: TargetResolver, projectId: number, source: PreparedSource) {
     const structure = this.profile.structure;
-    const unique = this.structureFieldNames();
+    const unique = this.structureFieldNames(source);
     const fields = [];
     for (const name of unique) {
       fields.push(await targets.customField(name));
@@ -817,7 +823,7 @@ export class Run {
         code: "tree-not-created",
         level: "warn",
         title: `The tree "${structure.treeName}" was not created: ${explanation.title}`,
-        hint: `${explanation.hint} The cases are migrated anyway; you can create the tree in the project settings of Allure TestOps (Trees) from the fields ${fields.map((field) => `"${field.name}"`).join(", ")}, or turn tree creation off on the ${this.profile.source === "csv" || this.profile.source === "xml" ? "Sections" : this.profile.source === "xray" ? "Folders" : "Suites & sections"} step.`,
+        hint: `${explanation.hint} The cases are migrated anyway; you can create the tree in the project settings of Allure TestOps (Trees) from the fields ${fields.map((field) => `"${field.name}"`).join(", ")}, or turn tree creation off on the ${this.profile.source === "csv" || this.profile.source === "xml" ? "Sections" : this.profile.source === "xray" || this.profile.source === "gherkin" ? "Folders" : "Suites & sections"} step.`,
         fix: { step: "structure" },
       });
     }
@@ -834,6 +840,8 @@ function sourceLabelOf(profile: Profile): string {
       return "CSV file";
     case "xml":
       return "XML file";
+    case "gherkin":
+      return "Feature files";
     case "qase":
       return `Qase project ${profile.qase.scope.projectCode || "?"}`;
     case "alm":

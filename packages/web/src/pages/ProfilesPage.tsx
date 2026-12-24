@@ -80,7 +80,7 @@ export function ProfilesPage() {
           <Stack align="center" gap="xs">
             <Title order={4}>No profiles yet</Title>
             <Text c="dimmed" ta="center" maw={520}>
-              Create a profile to migrate from TestRail, Xray Cloud, Zephyr, Qase, ALM, a CSV or an XML file: map structure and fields using the real data, preview the result
+              Create a profile to migrate from TestRail, Xray Cloud, Zephyr, Qase, ALM, Gherkin feature files, a CSV or an XML file: map structure and fields using the real data, preview the result
               and run the migration. Or import a profile exported on another machine.
             </Text>
             <Button mt="sm" leftSection={<IconPlus size={16} />} onClick={() => setCreating(true)}>
@@ -100,7 +100,9 @@ export function ProfilesPage() {
             </Group>
             <Text size="sm" c="dimmed" truncate>
               From:{" "}
-              {profile.source === "csv" || profile.source === "xml"
+              {profile.source === "gherkin"
+                ? `Feature files ${profile.fileName ? `"${profile.fileName}"` : "not chosen"}`
+                : profile.source === "csv" || profile.source === "xml"
                 ? `${profile.source === "xml" ? "XML" : "CSV"} ${profile.fileName ? `"${profile.fileName}"` : "file not chosen"}`
                 : profile.source === "qase"
                   ? `Qase project ${profile.qaseProject || "not chosen"}`
@@ -141,7 +143,7 @@ export function ProfilesPage() {
                 const next = value as SourceType;
                 setSource(next);
                 if (!nameTouched) {
-                  setName(next === "csv" ? "CSV import" : next === "xml" ? "XML import" : next === "xray" ? "Xray migration" : next === "zephyr" ? "Zephyr migration" : next === "squad" ? "Zephyr Squad migration" : next === "qase" ? "Qase migration" : next === "alm" ? "ALM migration" : next === "testops" ? "Allure TestOps copy" : "TestRail migration");
+                  setName(next === "csv" ? "CSV import" : next === "xml" ? "XML import" : next === "gherkin" ? "Gherkin import" : next === "xray" ? "Xray migration" : next === "zephyr" ? "Zephyr migration" : next === "squad" ? "Zephyr Squad migration" : next === "qase" ? "Qase migration" : next === "alm" ? "ALM migration" : next === "testops" ? "Allure TestOps copy" : "TestRail migration");
                 }
               }}
             >
@@ -176,6 +178,11 @@ export function ProfilesPage() {
                   value="alm"
                   label="OpenText ALM (Quality Center)"
                   description="Reads the Test Plan of an ALM project through its REST API: folders, design steps, called tests, parameters, system and user fields, and attachments. Not yet verified on a real ALM server: start with a dry run, with the detailed log on."
+                />
+                <Radio
+                  value="gherkin"
+                  label="Gherkin feature files"
+                  description="A folder with .feature files and its subfolders, or a ZIP archive of it: scenarios with their steps, tables, doc strings, Examples, backgrounds, rules and tags."
                 />
                 <Radio
                   value="csv"

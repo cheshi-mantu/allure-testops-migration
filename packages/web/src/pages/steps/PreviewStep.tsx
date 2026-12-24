@@ -174,7 +174,7 @@ function TextBlock({ value }: { value: string }) {
 function Preview() {
   const { profile, source: testrail, testops, flush } = useProfile();
   const samples = testrail.data?.sampleCaseIds ?? [];
-  // A file source: CSV or XML.
+  // A file source: CSV, XML or feature files.
   const csv = isFileSource(profile.source);
   const xray = profile.source === "xray";
   const qase = profile.source === "qase";
@@ -208,14 +208,14 @@ function Preview() {
   return (
     <Stack>
       <Text c="dimmed">
-        Converts one {csv ? "case of the file" : xray ? "Xray test" : squad ? "Zephyr Squad test" : zephyr ? "Zephyr test case" : qase ? "Qase case" : alm ? "ALM test" : copy ? "case of the source Allure TestOps" : "TestRail case"} with the current settings and shows what will be written. Nothing is
+        Converts one {profile.source === "gherkin" ? "scenario" : csv ? "case of the file" : xray ? "Xray test" : squad ? "Zephyr Squad test" : zephyr ? "Zephyr test case" : qase ? "Qase case" : alm ? "ALM test" : copy ? "case of the source Allure TestOps" : "TestRail case"} with the current settings and shows what will be written. Nothing is
         changed in Allure TestOps.
       </Text>
       <Group align="flex-end">
         <Autocomplete
-          label={csv ? "Case" : xray ? "Xray test" : squad ? "Zephyr Squad test" : zephyr ? "Zephyr test case" : qase ? "Qase case" : alm ? "ALM test" : copy ? "Test case" : "TestRail case"}
+          label={profile.source === "gherkin" ? "Scenario" : csv ? "Case" : xray ? "Xray test" : squad ? "Zephyr Squad test" : zephyr ? "Zephyr test case" : qase ? "Qase case" : alm ? "ALM test" : copy ? "Test case" : "TestRail case"}
           description={
-            csv ? "Pick a case or type its id or name." : qase ? "Pick from the sample or type a case id, e.g. 12 or DEMO-12." : alm ? "Pick from the sample or type a test id, e.g. 1024." : copy ? "Pick from the sample or type the id of a test case in the source." : xray || squad ? "Pick from the sample or type an issue key, e.g. CALC-12." : zephyr ? "Pick from the sample or type a test case key, e.g. CALC-T12." : "Pick from the sample or type a case id, e.g. C1234."
+            profile.source === "gherkin" ? "Pick a scenario or type its name." : csv ? "Pick a case or type its id or name." : qase ? "Pick from the sample or type a case id, e.g. 12 or DEMO-12." : alm ? "Pick from the sample or type a test id, e.g. 1024." : copy ? "Pick from the sample or type the id of a test case in the source." : xray || squad ? "Pick from the sample or type an issue key, e.g. CALC-12." : zephyr ? "Pick from the sample or type a test case key, e.g. CALC-T12." : "Pick from the sample or type a case id, e.g. C1234."
           }
           w={460}
           data={[...labels.keys()]}

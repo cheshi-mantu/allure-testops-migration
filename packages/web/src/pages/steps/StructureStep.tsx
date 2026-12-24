@@ -16,7 +16,7 @@ import {
 } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import { useEffect } from "react";
-import { mapSectionPath } from "@atm/shared";
+import { mapGherkinPlace, mapSectionPath } from "@atm/shared";
 import { CustomFieldInput, DiscoveryGate, RefreshButton } from "../../components/Discovery";
 import { useProfile } from "../../components/ProfileContext";
 
@@ -139,10 +139,11 @@ function StructureEditor() {
   const xml = profile.source === "xml";
   const qase = profile.source === "qase";
   const alm = profile.source === "alm";
+  const gherkin = profile.source === "gherkin";
   const zephyr = profile.source === "zephyr";
   /** What a node of the hierarchy is called in the source. */
-  const node = xray || alm || zephyr ? "folder" : qase ? "suite" : "section";
-  const Nodes = xray || alm || zephyr ? "Folders" : qase ? "Suites" : "Sections";
+  const node = gherkin || xray || alm || zephyr ? "folder" : qase ? "suite" : "section";
+  const Nodes = gherkin || xray || alm || zephyr ? "Folders" : qase ? "Suites" : "Sections";
   const mappedCount = structure.levels.length;
   const multiSuite = discovery.suites.length > 1;
 
@@ -165,15 +166,29 @@ function StructureEditor() {
   const deepPath = discovery.structure.flatMap((suite) => suite.examplePaths).find((path) => path.length > mappedCount);
   const joinExample = deepPath && mappedCount > 0 ? deepPath.slice(mappedCount - 1).join(structure.joinSeparator) : null;
 
-  const treeFields = [structure.suiteField, ...structure.levels].filter((f): f is string => Boolean(f));
+  const found = discovery.gherkin;
+  // Without rules only a tag, such as a story label, can fill the field; the tree leaves an empty field out.
+  const { featureField, ruleField } = profile.gherkin;
+  const ruleFilled = (found?.rules.count ?? 0) > 0 || profile.fields.some((m) => m.target.kind === "customField" && m.target.name === ruleField);
+  const treeFields = [
+    structure.suiteField,
+    ...(gherkin ? structure.levels.slice(0, discovery.maxDepth) : structure.levels),
+    ...(gherkin ? [featureField, ruleFilled ? ruleField : null] : []),
+  ].filter((f): f is string => Boolean(f));
   const uniqueTreeFields = [...new Set(treeFields)];
 
   return (
     <Stack>
       <Group justify="space-between">
         <Text c="dimmed" maw={720}>
-          Every nesting level of {csv ? "the section path" : xml ? "the named elements around the test cases (suites, sections, folders)" : xray ? "the Xray test repository folders" : zephyr ? "the Zephyr test case folders" : qase ? "Qase suites" : alm ? "the ALM Test Plan folders (below Subject)" : "TestRail sections"} becomes its own custom field in Allure TestOps, so you
-          can build a tree like <i>Epic → Feature → Story</i> instead of generic <i>Section1, Section2</i> fields.
+          {gherkin ? (
+            "Every level of folders can go to a custom field of its own in Allure TestOps. The feature and the rule have their own fields too, however deep the folders are. The tool can build a tree from all of them."
+          ) : (
+            <>
+              Every nesting level of {csv ? "the section path" : xml ? "the named elements around the test cases (suites, sections, folders)" : xray ? "the Xray test repository folders" : zephyr ? "the Zephyr test case folders" : qase ? "Qase suites" : alm ? "the ALM Test Plan folders (below Subject)" : "TestRail sections"} becomes its own custom field in Allure TestOps, so you
+              can build a tree like <i>Epic → Feature → Story</i> instead of generic <i>Section1, Section2</i> fields.
+            </>
+          )}
         </Text>
         <RefreshButton />
       </Group>
@@ -190,6 +205,8 @@ function StructureEditor() {
               <Badge variant="light">
                 {discovery.structure.reduce((sum, s) => sum + s.sectionCount, 0)} {node}s{xray || alm ? ` in ${discovery.sampledCases} sampled test(s)` : zephyr ? ` in ${discovery.sampledCases} sampled test case(s)` : ""}
               </Badge>
+              {found && <Badge variant="light">{found.features.count} feature(s)</Badge>}
+              {found && <Badge variant="light">{found.rules.count} rule(s)</Badge>}
               <Badge variant="light" color="grape">
                 up to {discovery.maxDepth} level(s) deep
               </Badge>
@@ -199,6 +216,10 @@ function StructureEditor() {
             <Alert color="blue">
               {csv
                 ? "The path column is empty in every row."
+                : gherkin
+                  ? (found?.features.count ?? 0) > 0
+                    ? "All feature files are in one folder, so there are no folder levels to map."
+                    : "There are no scenarios in the feature files; nothing to map here."
                 : xml
                   ? "The test cases of this file are not inside named elements such as suites or sections, so there is nothing to map here."
                   : qase
@@ -260,7 +281,7 @@ function StructureEditor() {
           <Stack>
             <Group justify="space-between" align="flex-end">
               <div>
-                <Title order={4}>{xray || alm || zephyr ? "Folder levels" : qase ? "Suite levels" : "Section levels"}</Title>
+                <Title order={4}>{gherkin || xray || alm || zephyr ? "Folder levels" : qase ? "Suite levels" : "Section levels"}</Title>
                 <Text size="sm" c="dimmed">
                   Choose a custom field for each level. Leave a level empty to skip it.
                 </Text>
@@ -296,7 +317,7 @@ function StructureEditor() {
                       <Table.Td>
                         <Text size="sm">{level.examples.join(", ")}</Text>
                         <Text size="xs" c="dimmed">
-                          {level.sectionCount} {node}(s){level.caseCount ? `, ${level.caseCount} ${csv || xml ? "" : "sampled "}${xray ? "test" : zephyr ? "test case" : "case"}(s) directly here` : ""}
+                          {level.sectionCount} {node}(s){level.caseCount ? `, ${level.caseCount} ${csv || xml || gherkin ? "" : "sampled "}${gherkin ? "scenario" : xray ? "test" : zephyr ? "test case" : "case"}(s) directly here` : ""}
                         </Text>
                       </Table.Td>
                       <Table.Td>
@@ -349,13 +370,54 @@ function StructureEditor() {
         </Card>
       )}
 
+      {found && found.features.count > 0 && (
+        <Card withBorder>
+          <Stack>
+            <div>
+              <Title order={4}>Feature and rule</Title>
+              <Text size="sm" c="dimmed">
+                Their names go to these custom fields. If a tag such as @allure.label.feature:Checkout goes to the same custom field, the value of the tag is
+                used instead of the name.
+              </Text>
+            </div>
+            <Table verticalSpacing="sm">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th w={70}>Part</Table.Th>
+                  <Table.Th>Names found</Table.Th>
+                  <Table.Th w="38%">Allure TestOps custom field</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {([["Feature", "featureField", found.features], ["Rule", "ruleField", found.rules]] as const).map(([part, key, names]) => (
+                  <Table.Tr key={key}>
+                    <Table.Td>
+                      <Text size="sm">{part}</Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{names.examples.join(", ")}</Text>
+                      <Text size="xs" c="dimmed">
+                        {names.count > 0 ? `${names.count} ${part.toLowerCase()}(s)` : "No rules in these files"}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <CustomFieldInput value={profile.gherkin[key]} onChange={(value) => update((p) => void (p.gherkin[key] = value))} />
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Stack>
+        </Card>
+      )}
+
       {(!csv || profile.csv.pathColumn) && (
       <Card withBorder>
         <Stack>
           <Title order={4}>Tree</Title>
           <Switch
             label="Create an Allure TestOps tree from these fields"
-            description={`The tree shows migrated cases grouped the same way as in ${csv || xml ? "the file" : xray ? "Xray" : zephyr ? "Zephyr" : qase ? "Qase" : alm ? "the ALM Test Plan" : "TestRail"}. An existing tree with the same name is kept as is.`}
+            description={`The tree shows migrated cases grouped the same way as in ${gherkin ? "the folder with feature files" : csv || xml ? "the file" : xray ? "Xray" : zephyr ? "Zephyr" : qase ? "Qase" : alm ? "the ALM Test Plan" : "TestRail"}. An existing tree with the same name is kept as is.`}
             checked={structure.createTree}
             onChange={(e) => {
               const value = e.currentTarget.checked;
@@ -395,24 +457,26 @@ function StructureEditor() {
       </Card>
       )}
 
-      {(!csv || profile.csv.pathColumn) && discovery.structure.some((suite) => suite.examplePaths.length > 0) && (
+      {(!csv || profile.csv.pathColumn) && (found ? found.places.length > 0 : discovery.structure.some((suite) => suite.examplePaths.length > 0)) && (
       <Card withBorder>
         <Stack gap="xs">
           <Title order={4}>Examples</Title>
           <Text size="sm" c="dimmed">
-            How the deepest sections of your project will look in Allure TestOps.
+            How the deepest {gherkin ? "folders" : "sections"} of {gherkin ? "these files" : "your project"} will look in Allure TestOps.
           </Text>
           <Table verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>{csv || xml ? "Path in the file" : xray ? "Xray folder" : zephyr ? "Zephyr folders" : qase ? "Qase suites" : alm ? "ALM folders" : "TestRail"}</Table.Th>
+                <Table.Th>{gherkin ? "Folders, feature, rule" : csv || xml ? "Path in the file" : xray ? "Xray folder" : zephyr ? "Zephyr folders" : qase ? "Qase suites" : alm ? "ALM folders" : "TestRail"}</Table.Th>
                 <Table.Th>Allure TestOps custom fields</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
               {discovery.structure.flatMap((suite) =>
-                suite.examplePaths.slice(0, 3).map((path) => {
-                  const sections = mapSectionPath(path, structure);
+                (found
+                  ? found.places.slice(0, 3).map((place) => ({ path: [...place.folders, place.feature, place.rule].filter(Boolean), sections: mapGherkinPlace(place, structure, profile.gherkin) }))
+                  : suite.examplePaths.slice(0, 3).map((path) => ({ path, sections: mapSectionPath(path, structure) }))
+                ).map(({ path, sections }) => {
                   // Same order as the tree: suite first.
                   const values = new Map<string, string[]>(structure.suiteField ? [[structure.suiteField, [suite.suite.name]]] : []);
                   for (const [field, list] of sections) {

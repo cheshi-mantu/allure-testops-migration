@@ -1,4 +1,4 @@
-import type { StructureMapping } from "./profile.js";
+import type { GherkinSource, StructureMapping } from "./profile.js";
 
 /**
  * Applies the structure mapping to a section path (top level first):
@@ -51,6 +51,24 @@ export function mapSectionPath(names: string[], structure: StructureMapping): Ma
       const joined = names.slice(mapped - 1).join(structure.joinSeparator);
       // Replace the plain last level value with the joined path.
       result.set(lastField, (result.get(lastField) ?? []).filter((v) => v !== names[mapped - 1]).concat(joined));
+    }
+  }
+  return result;
+}
+
+/** Where a scenario stands: its folders from the top, its feature and its rule. An empty name is not migrated. */
+export interface GherkinPlace {
+  folders: string[];
+  feature: string;
+  rule: string;
+}
+
+/** Custom field name -> values for the place of a scenario: folders by level, the feature and the rule in fields of their own. */
+export function mapGherkinPlace(place: GherkinPlace, structure: StructureMapping, gherkin: Pick<GherkinSource, "featureField" | "ruleField">): Map<string, string[]> {
+  const result = mapSectionPath(place.folders, structure);
+  for (const [field, name] of [[gherkin.featureField, place.feature], [gherkin.ruleField, place.rule]] as const) {
+    if (field && name) {
+      result.set(field, [...new Set([...(result.get(field) ?? []), name])]);
     }
   }
   return result;

@@ -61,6 +61,7 @@ packages/
   server/src/fromtestops/    another Allure TestOps as the source: reading a case (overview, normalized scenario, comments, files, shared steps) and the one to one transform
   server/src/csv/           CSV reading, column suggestions, grouping rows into cases, step parsing, transform
   server/src/xml/           generic XML reading (read.ts) and the XML source on top of the CSV table model (source.ts)
+  server/src/gherkin/       feature files as a source: archive.ts (ZIP or one file), tags.ts (what a tag says), outline.ts (rows of Examples as scenarios), source.ts (cases, keys, fields, transform, preview)
   server/src/convert/       TestRail case to PlannedCase (pure), text and markup conversion
   server/src/engine/        sources, runner (dry run and migration), writer, target lookups, problems
   web/src/pages/steps/      one React component per wizard step
@@ -145,7 +146,7 @@ The order matters: the case must become findable (tags) before anything else can
 8. **Examples** (sets of parameter values the case runs with): `POST api/rs/testcase/{id}/example` with `[[{ "name": "browser", "value": "chrome" }, { "name": "user", "value": "admin" }], ...]` replaces all examples of the case; `GET` the same path lists them, paged. The web app uses this path too. A source sets `PlannedCase.examples`; tables of Gherkin Examples go through `convert/examples.ts`, which follows the `gherkinExamples` option.
 9. **Owner and members:** `POST api/rs/testcase/{id}/members` with `[{ "name": "jane", "role": { "id": -1 } }, { "name": "sam", "role": { "id": 2 } }]`. Role id `-1` is the owner. This replaces the list. An unknown user fails the whole request: on failure, retry adding members one by one to keep the valid ones and report the rest.
 10. **Comments:** `GET api/rs/comment?testCaseId=` then `POST api/rs/comment` with `{ "testCaseId": 1, "body": "..." }` only for bodies not present yet.
-11. **Attachments:** `GET api/rs/testcase/attachment?testCaseId=` then `POST api/rs/testcase/attachment?testCaseId=` (multipart, field `file`), only for file names not present yet. The answer is an array with the uploaded attachment.
+11. **Attachments:** `GET api/rs/testcase/attachment?testCaseId=` then `POST api/rs/testcase/attachment?testCaseId=` (multipart, field `file`), only for file names not present yet. The answer is an array with the uploaded attachment. Files the migration makes from text (tables, doc strings: `sourceId` is null) are compared with `GET api/rs/testcase/attachment/{id}/content` on a rerun and replaced with `PUT` on the same path (multipart, field `file`) when they differ; the attachment id stays. Shared steps have the same calls under `api/rs/sharedstep/attachment`.
 12. **Scenario:** remove the old steps (`GET api/rs/testcase/{id}/step`, then `DELETE api/rs/testcase/step/{stepId}` for each id in `root.children`), then `POST api/rs/testcase/{id}/scenario?v2=true` with `{ "steps": [...] }`.
 
 Scenario step objects:
@@ -216,6 +217,19 @@ The XML source is generic on purpose: there are no presets per tool. `xml/read.t
 - Files are optional and live in `xml/files.ts`: with `profile.xml.files.download` on, addresses in fields mapped to the `attachment` target and images in text are planned as attachments and downloaded by `XmlFiles` (a `SourceAssets`). Only addresses on the configured origin are downloaded, so the credentials never leave it; everything else stays a link. An address a browser opens but an API user cannot is rewritten to the public API address of the same file by its shape (`API_ADDRESSES`).
 - The detected test case element is a suggestion: `XmlFilePreview.candidates` lists the alternatives and `profile.xml.caseElement` overrides the guess.
 - Add a sanitized sample of every new export to `packages/server/test/fixtures` (addresses on `example.com`) and cover it in `xml/read.test.ts` and `test/xml.e2e.test.ts`.
+
+### Gherkin feature files
+
+- `convert/gherkin.ts` is the only place that turns Gherkin into steps, on top of `@cucumber/gherkin`. The feature file source uses it for whole files; Xray and Zephyr use `gherkinTextSteps` for scenarios stored as text, which returns null when the text is not clean Gherkin or a part of it would be lost; then the text is split line by line.
+- File names of tables and doc strings must be unique inside a case, because the writer finds attachments by name: scenario steps use `step-N`, backgrounds `background-N` and `rule-background-N`.
+- `stableKeys` makes the case id from the feature, rule and scenario names, never from paths or line numbers, so moved files update their cases. Do not change the hash: existing migrations are found by it.
+- `structure.levels` holds folders only. The feature and the rule go to `gherkin.featureField` and `gherkin.ruleField`, because folders nest differently and levels counted through all of them would mix folders with features. A label or `@name:value` tag mapped to the same custom field replaces the name. `mapGherkinPlace` (shared) serves the transform and the Folders step; `gherkinTreeFields` gives the tree its fields.
+- Every description ends with `locationMarkdown`: the file and the place in it, like the title path the Allure adapters write. It has no option, and no line number, which would change with every edit.
+- With `gherkin.outlines: "rows"`, `gherkin/outline.ts` turns an outline into one scenario per row before anything else sees it. The id of a row is made of its values (`OutlineRow.id`), not of its position. `outline.test.ts` compares the result with the pickles Cucumber runs, for all samples.
+- An Allure TestOps id that several cases carry is not used for any of them (`sharedAllureId`), or they would overwrite each other.
+- A file the parser refuses becomes a source case whose transform throws `CaseSkipped`, so it is counted and reported with its line. `explainParserError` words the messages of the parser for people.
+- The browser packs a chosen folder into a ZIP (`FolderButton` in `FileStep.tsx`); the server only knows archives and single files.
+- `dev/gherkin-samples` covers the syntax and is the fixture of `test/gherkin.e2e.test.ts`: when you add a sample, update the counts in its README and in the test.
 
 ## Testing
 

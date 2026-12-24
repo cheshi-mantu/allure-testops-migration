@@ -66,7 +66,8 @@ export function takeExamples(text: string): { text: string; tables: ExamplesTabl
   return { text: kept.join("\n"), tables };
 }
 
-function file(table: ExamplesTable, index: number): PlannedAttachment {
+/** The table as a Markdown file: `examples.md`, `examples-2.md` and so on. */
+export function examplesFile(table: ExamplesTable, index: number): PlannedAttachment {
   return { sourceId: null, fileName: index === 0 ? "examples.md" : `examples-${index + 1}.md`, content: `${markdownTable(table.header, table.rows)}\n` };
 }
 
@@ -91,7 +92,7 @@ export function placeExamples(steps: PlannedStep[], tables: ExamplesTable[], sin
   const holders = steps.filter((step): step is Extract<PlannedStep, { type: "step" }> => step.type === "step" && isExamplesLine(step.body));
   tables.forEach((table, index) => {
     const holder = holders[index] ?? holders[holders.length - 1] ?? steps.filter((step): step is Extract<PlannedStep, { type: "step" }> => step.type === "step").pop();
-    holder?.attachments.push(file(table, index));
+    holder?.attachments.push(examplesFile(table, index));
   });
   return steps;
 }

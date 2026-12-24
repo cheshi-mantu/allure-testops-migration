@@ -151,10 +151,29 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     payload.on("end", () => {
       const text = Buffer.concat(chunks).toString("latin1");
       const names = [...text.matchAll(/filename="([^"]*)"/g)].map((m) => m[1]!);
-      done(null, { names });
+      const boundary = /boundary=([^;]+)/.exec(request.headers["content-type"] ?? "")?.[1] ?? "";
+      const contents = text
+        .split(`--${boundary}`)
+        .filter((part) => part.includes("filename="))
+        .map((part) => Buffer.from(part.slice(part.indexOf("\r\n\r\n") + 4, -2), "latin1").toString("base64"));
+      done(null, { names, contents });
     });
     payload.on("error", done);
   });
+
+  /** Content of uploaded files by attachment id; files the tests put in place have none. */
+  const contents = new Map<number, Buffer>();
+  const contentOf = (file: Named) => contents.get(file.id) ?? Buffer.from(`content of ${file.name}`);
+  const uploadedFiles = (request: FastifyRequest) => {
+    const body = request.body as { names: string[]; contents: string[] };
+    return body.names.map((name, index) => ({ name, data: Buffer.from(body.contents[index] ?? "", "base64") }));
+  };
+  const saveFiles = (request: FastifyRequest) =>
+    uploadedFiles(request).map(({ name, data }) => {
+      const file = { id: id(), name };
+      contents.set(file.id, data);
+      return file;
+    });
 
   const testCase = (request: FastifyRequest) => {
     const found = state.testCases.find((tc) => tc.id === Number((request.params as { id: string }).id));
@@ -457,20 +476,38 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   });
   app.post("/api/rs/testcase/attachment", async (request) => {
     const tc = state.testCases.find((t) => t.id === Number((request.query as { testCaseId: string }).testCaseId))!;
-    const created = (request.body as { names: string[] }).names.map((name) => ({ id: id(), name }));
+    const created = saveFiles(request);
     tc.attachments.push(...created);
     return created;
   });
   app.get("/api/rs/testcase/:id/step", async (request) => normalized(testCase(request).scenario, testCase(request).attachments));
+  app.put("/api/rs/testcase/attachment/:id/content", async (request, reply) => {
+    const attachmentId = Number((request.params as { id: string }).id);
+    const file = state.testCases.flatMap((owner) => owner.attachments).find((a) => a.id === attachmentId);
+    if (!file) {
+      return reply.status(404).send({ message: "Attachment not found" });
+    }
+    contents.set(file.id, uploadedFiles(request)[0]!.data);
+    return file;
+  });
   app.get("/api/rs/testcase/attachment/:id/content", async (request, reply) => {
     const attachmentId = Number((request.params as { id: string }).id);
     const file = state.testCases.flatMap((tc) => tc.attachments).find((a) => a.id === attachmentId);
-    return file ? reply.type("application/octet-stream").send(Buffer.from(`content of ${file.name}`)) : reply.status(404).send({ message: "Attachment not found" });
+    return file ? reply.type("application/octet-stream").send(contentOf(file)) : reply.status(404).send({ message: "Attachment not found" });
+  });
+  app.put("/api/rs/sharedstep/attachment/:id/content", async (request, reply) => {
+    const attachmentId = Number((request.params as { id: string }).id);
+    const file = state.sharedSteps.flatMap((owner) => owner.attachments).find((a) => a.id === attachmentId);
+    if (!file) {
+      return reply.status(404).send({ message: "Attachment not found" });
+    }
+    contents.set(file.id, uploadedFiles(request)[0]!.data);
+    return file;
   });
   app.get("/api/rs/sharedstep/attachment/:id/content", async (request, reply) => {
     const attachmentId = Number((request.params as { id: string }).id);
     const file = state.sharedSteps.flatMap((s) => s.attachments).find((a) => a.id === attachmentId);
-    return file ? reply.type("application/octet-stream").send(Buffer.from(`content of ${file.name}`)) : reply.status(404).send({ message: "Attachment not found" });
+    return file ? reply.type("application/octet-stream").send(contentOf(file)) : reply.status(404).send({ message: "Attachment not found" });
   });
   /** The case page in one answer, from what the fake keeps. */
   app.get("/api/rs/testcase/:id/overview", async (request) => {
@@ -544,7 +581,7 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   });
   app.post("/api/rs/sharedstep/attachment", async (request) => {
     const step = state.sharedSteps.find((s) => s.id === Number((request.query as { sharedStepId: string }).sharedStepId))!;
-    const created = (request.body as { names: string[] }).names.map((name) => ({ id: id(), name }));
+    const created = saveFiles(request);
     step.attachments.push(...created);
     return created;
   });
