@@ -109,7 +109,7 @@ function ProblemItem({ problem }: { problem: RunProblem }) {
       title={
         <Group gap="xs" wrap="nowrap">
           <span>{problem.title}</span>
-          <Badge size="sm" variant="filled" color={error ? "red" : "orange"}>
+          <Badge size="sm" variant="filled" color={error ? "red" : "orange"} style={{ flexShrink: 0 }}>
             {problem.count} {problem.count === 1 ? "time" : "times"}
           </Badge>
         </Group>
@@ -131,7 +131,7 @@ function ProblemItem({ problem }: { problem: RunProblem }) {
           <div>
             <Group gap={6} mb={4}>
               <Text size="xs" c="dimmed">
-                Affected {problem.cases[0]!.startsWith("Line") ? "records" : "cases"}:
+                Affected {problem.code.startsWith("settings-") ? "settings" : problem.cases[0]!.startsWith("Line") ? "records" : "cases"}:
               </Text>
               <CopyButton value={problem.cases.join(", ")}>
                 {({ copied, copy }) => (

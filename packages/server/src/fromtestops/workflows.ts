@@ -15,6 +15,8 @@ export class WorkflowCloner {
   private sourceList: Promise<ToWorkflow[]> | null = null;
   private targetList: Promise<ToWorkflow[]> | null = null;
   private targetStatuses: Promise<ToStatus[]> | null = null;
+  /** Workflows and statuses created or extended so far; on a dry run, those that would be. */
+  changes = 0;
   private readonly ensured = new Map<string, Promise<ToWorkflow | null>>();
 
   constructor(
@@ -51,6 +53,7 @@ export class WorkflowCloner {
     }
     const created = await this.target.createStatus(wanted.name, wanted.color || DEFAULT_COLOR);
     (await this.targetStatuses).push(created);
+    this.changes += 1;
     this.log("info", `Created status "${created.name}".`);
     return created;
   }
@@ -67,6 +70,7 @@ export class WorkflowCloner {
     const wanted = await this.statusesOf(this.source, sourceWorkflow);
     if (!targetWorkflow) {
       if (this.dryRun) {
+        this.changes += 1;
         this.log("info", `Workflow "${name}" will be created with the statuses ${wanted.map((s) => `"${s.name}"`).join(", ")}.`);
         return { id: -1, name, statuses: wanted };
       }
@@ -76,6 +80,7 @@ export class WorkflowCloner {
       }
       const created = await this.target.createWorkflow(name, statuses.map((s) => s.id));
       (await this.targetList).push(created);
+      this.changes += 1;
       this.log("info", `Created workflow "${name}" with the statuses ${statuses.map((s) => `"${s.name}"`).join(", ")}.`);
       return { ...created, statuses };
     }
@@ -85,6 +90,7 @@ export class WorkflowCloner {
       return { ...targetWorkflow, statuses: present };
     }
     if (this.dryRun) {
+      this.changes += 1;
       this.log("info", `Workflow "${name}" will get the statuses ${missing.map((s) => `"${s.name}"`).join(", ")}.`);
       return { ...targetWorkflow, statuses: [...present, ...missing] };
     }
@@ -94,6 +100,7 @@ export class WorkflowCloner {
     }
     const statuses = [...present, ...added];
     await this.target.setWorkflowStatuses(targetWorkflow.id, statuses.map((s) => s.id));
+    this.changes += 1;
     this.log("info", `Added the statuses ${added.map((s) => `"${s.name}"`).join(", ")} to workflow "${name}".`);
     return { ...targetWorkflow, statuses };
   }

@@ -2,6 +2,7 @@
  * Data shapes exchanged between the server and the UI.
  */
 
+import type { SettingsProjectResult } from "./settings.js";
 import type { GherkinPlace } from "./structure.js";
 
 export interface NamedId {
@@ -351,6 +352,8 @@ export interface RunSummary {
   problems?: RunProblem[];
   /** What the run worked with. Missing in runs made by older versions. */
   context?: RunContext;
+  /** Settings of projects copied from another Allure TestOps, when the run copies them. */
+  settings?: SettingsProjectResult[];
 }
 
 /** The source, target and tag prefix of a run, to tell runs made with other settings apart. */

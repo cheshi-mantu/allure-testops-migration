@@ -1,8 +1,71 @@
-import { Alert, Card, NumberInput, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Card, Checkbox, NumberInput, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { isFileSource, type GherkinSource, type MigrationOptions } from "@atm/shared";
+import { isFileSource, SETTINGS_SECTIONS, type GherkinSource, type MigrationOptions, type SettingsSectionKey } from "@atm/shared";
 import { useProfile } from "../../components/ProfileContext";
+
+/** A copy of another Allure TestOps: test cases, settings of the projects, or both. */
+function WhatToCopyCard() {
+  const { profile, update } = useProfile();
+  const { copyCases, settings } = profile.testopsSource;
+  const all = settings.sections.length === SETTINGS_SECTIONS.length;
+  const none = settings.sections.length === 0;
+  return (
+    <Card withBorder style={{ gridColumn: "1 / -1" }}>
+      <Stack>
+        <Title order={4}>What to copy</Title>
+        <Switch
+          label="Test cases"
+          description="With their steps, files, shared steps, fields and comments."
+          checked={copyCases}
+          onChange={(e) => {
+            const checked = e.currentTarget.checked;
+            update((p) => void (p.testopsSource.copyCases = checked));
+          }}
+        />
+        <Switch
+          label="Project settings"
+          description="Settings are found by name in the target. Missing ones are created, different ones are changed to match the source. Nothing is removed from a project that existed before; a project the run creates loses the defaults the source does not have."
+          checked={settings.enabled}
+          onChange={(e) => {
+            const checked = e.currentTarget.checked;
+            update((p) => void (p.testopsSource.settings.enabled = checked));
+          }}
+        />
+        {!copyCases && !settings.enabled && <Alert color="orange">Turn on test cases or project settings, or there is nothing to copy.</Alert>}
+        {settings.enabled && (
+          <>
+            <Alert color="blue" title="The API token of the target must belong to an administrator (ROLE_ADMIN)">
+              Custom fields and their values, environment variables, test layers, roles, statuses, workflows, error categories, permission sets and
+              groups belong to the whole target instance. The ones it does not have are created there. The token is checked before anything is
+              written, and a dry run lists everything that would be created.
+            </Alert>
+            <Checkbox
+              label="All settings"
+              checked={all}
+              indeterminate={!all && !none}
+              onChange={() => update((p) => void (p.testopsSource.settings.sections = all ? [] : SETTINGS_SECTIONS.map((section) => section.key)))}
+            />
+            <Checkbox.Group
+              value={settings.sections}
+              error={none ? "Choose at least one group of settings." : undefined}
+              onChange={(keys) => update((p) => void (p.testopsSource.settings.sections = SETTINGS_SECTIONS.map((section) => section.key).filter((key: SettingsSectionKey) => keys.includes(key))))}
+            >
+              <SimpleGrid cols={{ base: 1, md: 2 }} verticalSpacing="sm">
+                {SETTINGS_SECTIONS.map((section) => (
+                  <Checkbox key={section.key} value={section.key} label={section.label} description={section.description} />
+                ))}
+              </SimpleGrid>
+            </Checkbox.Group>
+            <Text size="xs" c="dimmed">
+              Not copied: credentials of integrations, members of groups, CI jobs, private filters of users.
+            </Text>
+          </>
+        )}
+      </Stack>
+    </Card>
+  );
+}
 
 export function OptionsStep() {
   const { profile, update, testops } = useProfile();
@@ -39,6 +102,7 @@ export function OptionsStep() {
 
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }}>
+      {copy && <WhatToCopyCard />}
       <Card withBorder>
         <Stack>
           <Title order={4}>Identification</Title>

@@ -236,7 +236,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
   /** The source Allure TestOps: the same check as for the target, with the source connection. */
   app.post<{ Params: { id: string } }>("/api/profiles/:id/testops-source/check", async (request) => {
     const profile = await load(request.params.id);
-    return checkTestOps({ ...profile, testops: { ...profile.testops, connection: profile.testopsSource.connection } });
+    return checkTestOps({ ...profile, testops: { ...profile.testops, connection: profile.testopsSource.connection } }, "source");
   });
   /**
    * Integrations the chosen source projects use, with the integrations of the target to choose from;

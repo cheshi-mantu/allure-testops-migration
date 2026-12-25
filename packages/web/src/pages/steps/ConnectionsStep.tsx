@@ -188,6 +188,7 @@ export function ConnectionsStep() {
               description={
                 <>
                   Create one in Allure TestOps under <i>Your profile → API tokens</i>. The account needs write access to the target project.
+                  {profile.source === "testops" && " To copy project settings too, it must be an administrator of the instance (ROLE_ADMIN)."}
                 </>
               }
               placeholder={secretPlaceholder(to.apiToken)}

@@ -26,7 +26,16 @@ export function wantedByType(profile: Profile, automated: boolean | null | undef
 }
 
 export function requireProjects(profile: Profile): void {
-  if (!profile.testopsSource.manual && !profile.testopsSource.automated) {
+  const { copyCases, settings, manual, automated } = profile.testopsSource;
+  if (!copyCases && !(settings.enabled && settings.sections.length > 0)) {
+    throw new KnownProblem({
+      key: "testops-nothing-to-copy",
+      title: "Neither test cases nor project settings are chosen, so nothing would be copied.",
+      hint: "Turn on test cases or project settings on the Options step, and choose at least one group of settings.",
+      fix: { step: "options" },
+    });
+  }
+  if (copyCases && !manual && !automated) {
     throw new KnownProblem({
       key: "testops-no-case-type",
       title: "Neither manual nor automated test cases are chosen, so nothing would be migrated.",

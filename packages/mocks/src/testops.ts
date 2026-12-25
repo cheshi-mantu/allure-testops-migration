@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { addDemoSettings, addProjectDefaults, registerSettings, type SettingsContext, type TestOpsSettingsState } from "./testopsSettings.js";
 
 /**
  * A fake Allure TestOps REST API with in-memory state. It implements only the calls the
@@ -52,10 +53,21 @@ export interface TestOpsMockState {
   testCases: TestCase[];
   sharedSteps: SharedStep[];
   comments: { id: number; testCaseId: number; body: string }[];
+  settings: TestOpsSettingsState;
 }
 
 export interface TestOpsMockOptions {
   apiToken?: string;
+  /** The first id to give out, so that ids differ between two instances. */
+  firstId?: number;
+  /** Whether the owner of the token administers the instance (default true). */
+  admin?: boolean;
+  /** New projects come with a tree, a dashboard and other defaults, like in Allure TestOps. */
+  projectDefaults?: boolean;
+  /** Project 1 has settings of every kind. */
+  demoSettings?: boolean;
+  /** Project settings this version does not have, e.g. `launch-preferences`. */
+  missingSettings?: string[];
   /** Delay every answer, to try progress reporting against a slow instance. */
   latencyMs?: number;
   /** Custom field values the fake refuses with 400, like a field locked to a list of values. */
@@ -83,10 +95,10 @@ function pageOf<T>(items: T[], request: FastifyRequest) {
 export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: FastifyInstance; state: TestOpsMockState } {
   const token = options.apiToken ?? "demo-api-token";
   const app = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
-  let nextId = 1000;
+  let nextId = options.firstId ?? 1000;
   const id = () => ++nextId;
 
-  const projects: Named[] = [
+  const projects: (Named & Record<string, unknown>)[] = [
     { id: 1, name: "Demo" },
     { id: 2, name: "Sandbox" },
   ];
@@ -98,7 +110,7 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   const workflows: { id: number; name: string; statusIds: number[] }[] = [{ id: 1, name: "Default", statusIds: statuses.map((s) => s.id) }];
   const workflowSchemas: { id: number; projectId: number; workflowId: number; type: string }[] = [];
   const accounts = [
-    { id: 1, username: "admin", email: "admin@example.com", firstName: "Admin", lastName: "" },
+    { id: 1, username: "admin", authorities: [options.admin === false ? "ROLE_USER" : "ROLE_ADMIN"], email: "admin@example.com", firstName: "Admin", lastName: "" },
     { id: 2, username: "jane", email: "jane@example.com", firstName: "Jane", lastName: "Doe" },
     { id: 3, username: "sam", email: "sam@example.com", firstName: "Sam", lastName: "Tester" },
   ];
@@ -107,7 +119,12 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     { id: 5, name: "YouTrack", info: { name: "YouTrack", type: "youtrack" } },
   ];
   const integrations: Record<number, (Named & { disabled: boolean; info?: unknown })[]> = { 1: [{ ...instanceIntegrations[0]!, disabled: false }] };
-  const state: TestOpsMockState = {
+  const roles: Named[] = [
+    { id: -1, name: "Owner" },
+    { id: 2, name: "Reviewer" },
+    { id: 3, name: "Tester" },
+  ];
+  const state: Omit<TestOpsMockState, "settings"> = {
     customFields: [
       { id: 1, name: "Epic" },
       { id: 2, name: "Feature" },
@@ -234,16 +251,32 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     return { root, scenarioSteps, attachments: files(own), sharedSteps, sharedStepScenarioSteps, sharedStepAttachments };
   };
 
-  app.get("/__state", async () => state);
+  const settingsContext: SettingsContext = {
+    app,
+    id,
+    projects,
+    customFields: state.customFields,
+    projectCustomFields: state.projectCustomFields,
+    customFieldValues: state.customFieldValues,
+    layers: state.layers,
+    roles,
+    trees: state.trees,
+    accounts,
+    isAdmin: () => options.admin !== false,
+    missing: options.missingSettings ?? [],
+    pageOf,
+  };
+  const settings = registerSettings(settingsContext);
+  if (options.demoSettings) {
+    addDemoSettings(settingsContext, settings);
+  }
+
+  app.get("/__state", async () => ({ ...state, settings }));
 
   app.get("/api/uaa/account/me", async () => accounts[0]);
   app.get("/api/uaa/account", async (request) => pageOf(accounts, request));
 
-  app.get("/api/rs/role", async () => [
-    { id: -1, name: "Owner" },
-    { id: 2, name: "Reviewer" },
-    { id: 3, name: "Tester" },
-  ]);
+  app.get("/api/rs/role", async () => roles);
   app.get("/api/rs/testcase/:id", async (request) => testCase(request));
   app.get("/api/rs/project", async (request) => pageOf(projects, request));
   app.get("/api/rs/project/:id", async (request, reply) => {
@@ -257,7 +290,7 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     const ids = state.projectCustomFields[projectId] ?? [];
     const bindings = state.customFields
       .filter((f) => ids.includes(f.id))
-      .map((f) => ({ id: 50_000 + f.id, projectId, name: f.name, customField: { id: f.id, name: f.name } }));
+      .map((f) => ({ id: 50_000 + f.id, projectId, name: f.name, ...settings.projectFieldFlags[`${projectId}:${f.id}`], customField: { id: f.id, name: f.name, ...settings.fieldFlags[f.id] } }));
     return pageOf(bindings, request);
   });
   app.get("/api/rs/cf/suggest", async (request) => {
@@ -265,9 +298,10 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     return pageOf(state.customFields.filter((f) => f.name.toLowerCase().includes(query)), request);
   });
   app.post("/api/rs/cf", async (request) => {
-    const { name } = request.body as { name: string };
+    const { name, singleSelect } = request.body as { name: string; singleSelect?: boolean };
     const field = { id: id(), name };
     state.customFields.push(field);
+    settings.fieldFlags[field.id] = { singleSelect };
     return field;
   });
   app.post("/api/rs/cfproject/add-to-project", async (request) => {
@@ -280,12 +314,15 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     const { customFieldId, query } = request.query as { customFieldId: string; query?: string };
     const fieldId = Number(customFieldId);
     const needle = (query ?? "").toLowerCase();
-    const matches = (state.customFieldValues[fieldId] ?? []).filter((name) => name.toLowerCase().includes(needle));
-    return pageOf(matches.map((name, index) => ({ id: fieldId * 1000 + index, name })), request);
+    const values = (state.customFieldValues[fieldId] ?? []).map((name, index) => ({ id: fieldId * 1000 + index, name }));
+    return pageOf(values.filter((value) => value.name.toLowerCase().includes(needle)), request);
   });
   app.get("/api/rs/cfv", async (request) => {
-    const fieldId = Number((request.query as { customFieldId: string }).customFieldId);
-    return pageOf((state.customFieldValues[fieldId] ?? []).map((name, index) => ({ id: fieldId * 1000 + index, name })), request);
+    const { customFieldId, global } = request.query as { customFieldId: string; global?: string };
+    const fieldId = Number(customFieldId);
+    const shared = settings.sharedValues[fieldId] ?? [];
+    const values = (state.customFieldValues[fieldId] ?? []).map((name, index) => ({ id: fieldId * 1000 + index, name }));
+    return pageOf(global === undefined ? values : values.filter((value) => shared.includes(value.name) === (global === "true")), request);
   });
 
   app.get("/api/rs/testlayer", async (request) => pageOf(state.layers, request));
@@ -307,13 +344,17 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   app.get("/api/rs/integration/project/:id", async (request) => pageOf(integrations[Number((request.params as { id: string }).id)] ?? [], request));
   app.get("/api/rs/integration", async (request) => pageOf(instanceIntegrations, request));
   app.post("/api/rs/integration/project", async (request, reply) => {
-    const { projectId, integrationId } = request.body as { projectId: number; integrationId: number };
+    const { projectId, integrationId, settings: own } = request.body as { projectId: number; integrationId: number; settings?: unknown };
     const integration = instanceIntegrations.find((i) => i.id === integrationId);
     if (!integration) {
       return reply.status(404).send({ message: "Integration not found" });
     }
-    (integrations[projectId] ??= []).push({ ...integration, disabled: false });
+    (integrations[projectId] ??= []).push({ ...integration, disabled: false, ...(own ? { settings: own } : {}) });
     return { projectId, ...integration };
+  });
+  app.patch("/api/rs/integration/:id/project/:project", async (request) => {
+    const { id: integrationId, project } = request.params as { id: string; project: string };
+    return Object.assign(integrations[Number(project)]!.find((i) => i.id === Number(integrationId))!, request.body);
   });
   // Like Allure TestOps, the list of workflows does not carry their statuses.
   app.get("/api/rs/workflow", async (request) => pageOf(workflows.map((w) => ({ id: w.id, name: w.name })), request));
@@ -348,6 +389,9 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   app.post("/api/rs/project", async (request) => {
     const project = { id: id(), name: (request.body as { name: string }).name };
     projects.push(project);
+    if (options.projectDefaults) {
+      addProjectDefaults(settingsContext, settings, project.id);
+    }
     return project;
   });
 
@@ -421,6 +465,10 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
       const values = (state.customFieldValues[value.customField.id] ??= []);
       if (!values.includes(value.name)) {
         values.push(value.name);
+      }
+      const inProject = (settings.projectValues[`${tc.projectId}:${value.customField.id}`] ??= []);
+      if (!inProject.includes(value.name)) {
+        inProject.push(value.name);
       }
     }
     return tc.cfv;
@@ -512,7 +560,6 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
   /** The case page in one answer, from what the fake keeps. */
   app.get("/api/rs/testcase/:id/overview", async (request) => {
     const tc = testCase(request);
-    const roles: Record<number, string> = { [-1]: "Owner", 2: "Reviewer", 3: "Tester" };
     const status = statuses.find((s) => s.id === tc.statusId) ?? null;
     const workflow = workflows.find((w) => w.id === (tc.workflowId ?? 1))!;
     return {
@@ -531,7 +578,7 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
       issues: (tc.issues as { name: string; integrationId: number }[]).map((issue) => ({ ...issue, url: `https://jira.example.com/browse/${issue.name}` })),
       testKeys: tc.testKeys,
       customFields: tc.cfv.map((value) => ({ name: value.name, customField: { id: value.customField.id, name: state.customFields.find((f) => f.id === value.customField.id)?.name } })),
-      members: (tc.members as { name: string; role: { id: number } }[]).map((member) => ({ name: member.name, role: { id: member.role.id, name: roles[member.role.id] ?? "Role" } })),
+      members: (tc.members as { name: string; role: { id: number } }[]).map((member) => ({ name: member.name, role: { id: member.role.id, name: roles.find((role) => role.id === member.role.id)?.name ?? "Role" } })),
       examples: tc.examples,
     };
   });
@@ -586,5 +633,5 @@ export function createTestOpsMock(options: TestOpsMockOptions = {}): { app: Fast
     return created;
   });
 
-  return { app, state };
+  return { app, state: Object.assign(state, { settings }) };
 }

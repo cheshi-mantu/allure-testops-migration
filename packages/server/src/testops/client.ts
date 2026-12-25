@@ -30,6 +30,13 @@ export interface ToAccount {
   email?: string | null;
   firstName?: string | null;
   lastName?: string | null;
+  /** Roles of the account in the instance, e.g. administrator; only in the answer about the own account. */
+  authorities?: string[] | null;
+}
+
+/** Whether the account administers the instance: ROLE_ADMIN. */
+export function isAdmin(account: ToAccount): boolean {
+  return (account.authorities ?? []).some((authority) => /^(role_)?admin$/i.test(authority));
 }
 
 export interface ToTestCase {
@@ -179,10 +186,10 @@ export class TestOpsClient {
   }
 
   /** Reads all pages of a Spring style paged endpoint; also accepts plain arrays. */
-  async all<T>(path: string, query: Query = {}, maxPages = 1000): Promise<T[]> {
+  async all<T>(path: string, query: Query = {}, maxPages = 1000, pageSize = PAGE_SIZE): Promise<T[]> {
     const items: T[] = [];
     for (let page = 0; page < maxPages; page++) {
-      const response = await this.http.get<ToPage<T> | T[]>(path, { ...query, page, size: PAGE_SIZE });
+      const response = await this.http.get<ToPage<T> | T[]>(path, { ...query, page, size: pageSize });
       if (Array.isArray(response)) {
         return response;
       }

@@ -1,6 +1,6 @@
 import { ZEPHYR_REGIONS, type ConnectionCheck, type NamedId, type Profile } from "@atm/shared";
 import { HttpError } from "../http/httpClient.js";
-import { TestOpsClient } from "../testops/client.js";
+import { isAdmin, TestOpsClient } from "../testops/client.js";
 import { TestRailClient } from "../testrail/client.js";
 import { AlmClient } from "../alm/client.js";
 import { QaseClient } from "../qase/client.js";
@@ -143,7 +143,7 @@ export async function checkXray(profile: Profile): Promise<CheckResult> {
   };
 }
 
-export async function checkTestOps(profile: Profile): Promise<CheckResult> {
+export async function checkTestOps(profile: Profile, role: "target" | "source" = "target"): Promise<CheckResult> {
   const connection = profile.testops.connection;
   if (!connection.endpoint || !connection.apiToken) {
     return { ok: false, message: "Enter the Allure TestOps URL and API token.", projects: [] };
@@ -152,9 +152,16 @@ export async function checkTestOps(profile: Profile): Promise<CheckResult> {
   try {
     const projects = await client.projects();
     const me = await client.me().catch(() => null);
+    // Only a copy of another Allure TestOps can take project settings along.
+    const rights =
+      role === "source" || profile.source !== "testops" || !me
+        ? ""
+        : isAdmin(me)
+          ? " The user is an administrator, so project settings can be copied too."
+          : " The user is not an administrator (ROLE_ADMIN): test cases can be copied, project settings cannot.";
     return {
       ok: true,
-      message: `Connected${me?.username ? ` as ${me.username}` : ""}. ${projects.length} project(s) available.`,
+      message: `Connected${me?.username ? ` as ${me.username}` : ""}. ${projects.length} project(s) available.${rights}`,
       details: me?.username,
       projects: projects.map((p) => ({ id: p.id, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)),
     };

@@ -259,6 +259,35 @@ Every test case is copied, manual and automated: name, description, precondition
 
 Every copied case gets the tag `old_id:<id of the case in the source>`, for example `old_id:12344`; reruns find the cases by this tag and update them. Test plans, launches and their results, defects and links between test cases are not copied.
 
+### Project settings
+
+Turn on **Project settings** under *What to copy* on the Options step to copy the settings of the projects as well. Every group can be left out, and so can the test cases, if you need the settings only.
+
+| Group | What is copied |
+| --- | --- |
+| Project settings | Description, automatic closing of launches, live documentation, project properties, labels, release statuses and workflows, cleanup rules, what an upload updates in test cases |
+| Custom fields | The fields of the project with their values, required, locked and default value, the mapping of result labels to fields |
+| Trees | Trees of test cases |
+| Workflows | The workflows of manual and automated test cases, with their statuses |
+| Environments, Test layers, Roles | The mapping of keys in results to environment variables, test layers and roles |
+| Error categories | Categories and the rules that find them, shared and of the project |
+| Integrations | Project settings of integrations, the mapping of issues and test keys, export. Integrations are the ones chosen on the Projects step |
+| Webhooks | Created turned off, so that the new project sends no events until you turn them on |
+| Dashboards | Dashboards with their widgets |
+| Access | Public or private project, groups and users with their permission sets |
+| Shared filters | Filters of test cases, launches and results shared with the project, and the base filter |
+
+**The API token of the target must belong to an administrator (`ROLE_ADMIN`).** Custom fields and their shared values, environment variables, test layers, roles, statuses, workflows, shared error categories and rules, permission sets and groups belong to the whole target instance. The tool finds them by name and creates the ones the target lacks, for the whole instance. It checks the token on the Connections step and before every run: without the role neither a dry run nor a migration with settings starts. Entries of the instance that exist are used as they are and not changed, except that a workflow gets the statuses it lacks. The source needs a user who can see the settings of its projects.
+
+Start with a dry run: it writes nothing, and the log lists every entry that would be created, separately for the instance and for the project. The run page has a table with the counts for each group.
+
+- **Existing projects.** Settings that differ are changed to match the source, missing ones are created, nothing is removed. Dashboards, webhooks and error rules with a name of the source are left as they are.
+- **New projects.** Allure TestOps creates a project with defaults: trees, dashboards, custom fields and others. The run that creates the project removes the ones the source does not have. If that run was stopped halfway, a later one treats the project as existing and keeps them; delete the project in the target first if you want a clean copy.
+- **Order.** Required and locked flags, default values of custom fields and shared filters are written after the test cases, because a default value would change cases without a value and filters need the tags and values the cases bring. The flags are set for the project only.
+- **By hand.** The Problems list on the run page names what the tool cannot do: credentials of integrations, members of created groups, users the target does not have, filters and widgets with conditions that name users, issues or other entries by id. CI jobs and private filters of users are not copied.
+- **Versions.** A setting only one of the two Allure TestOps versions has is skipped and listed.
+- **Reruns.** A setting that is already the same is left as it is. A failed one is tried again.
+
 ## Values as they are written
 
 Every value the migration writes is trimmed: spaces at the start and the end are removed, and values that are empty after that are left out. This covers names, text, custom field values, tags, links, issues, members, examples and steps.
