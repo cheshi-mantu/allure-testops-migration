@@ -127,8 +127,14 @@ export class JiraClient {
     }
   }
 
+  /**
+   * A file by the address Jira gave for it. A site with a custom domain may give addresses on its
+   * other domain; the file is then read by its id from the site the credentials are meant for.
+   */
   download(url: string): Promise<{ data: Buffer; contentType: string | null; fileName: string | null }> {
-    return this.http.bytes(url);
+    const other = URL.canParse(url) && new URL(url).origin !== new URL(this.http.baseUrl).origin;
+    const id = other ? /\/(?:rest\/api\/\d+\/attachment\/content|secure\/attachment)\/(\d+)(?:[/?]|$)/.exec(url)?.[1] : undefined;
+    return this.http.bytes(id ? `rest/api/3/attachment/content/${id}` : url);
   }
 }
 

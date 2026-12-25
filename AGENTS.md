@@ -46,10 +46,10 @@ packages/
   shared/src/api.ts         API types: discovery, PlannedCase, PlannedStep, run summary, problems
   shared/src/structure.ts   section path to per-level custom fields
   shared/src/runs.ts        what a run used (source, project, tag prefix) and how it differs from the profile
-  server/src/index.ts       Fastify app, static UI, DATA_DIR
+  server/src/index.ts       Fastify app, static UI, DATA_DIR, HOST, ALLOWED_HOSTS
   server/src/routes/        REST API for the UI
   server/src/storage/       profiles, uploaded files, runs and logs as JSON files under DATA_DIR
-  server/src/http/          HttpClient, RateLimiter
+  server/src/http/          HttpClient (credentials only go to the configured host, also across redirects), RateLimiter, guard.ts (allowed Host names, cross-site requests, security headers)
   server/src/testops/       Allure TestOps client and project discovery
   server/src/testrail/      TestRail client, discovery, field and section handling
   server/src/jira/          Jira Cloud REST v3 client, Jira types, wiki markup, and JiraCatalog: the Jira fields, links and comments of tests kept as issues (Xray, Zephyr Squad)

@@ -16,6 +16,8 @@ services:
       - "127.0.0.1:${MIGRATION_PORT:-8080}:8080"
     environment:
       LOG_LEVEL: info
+      # Domain names the UI is opened under, e.g. migration.example.com. Not needed for localhost and IP addresses.
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     volumes:
       - migration-data:/data
 

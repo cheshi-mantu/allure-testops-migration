@@ -28,21 +28,22 @@ git clone https://github.com/cheshi-mantu/allure-testops-migration.git
 cd allure-testops-migration
 npm ci
 npm run build
-HOST=127.0.0.1 npm start
+npm start
 ```
 
 Open <http://localhost:8080>. Profiles, uploaded files and run logs are kept in the `.data` folder of the directory you start from. `npm start` runs in the foreground: stop it with Ctrl+C, start it again with the same command, and the profiles are still there.
 
-The tool has no login, so `HOST=127.0.0.1` keeps it reachable from this computer only; without it the tool listens on every network interface. Other settings, also as environment variables:
+The tool has no login, so it listens on this computer only. Settings, as environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `8080` | Port of the UI and the API |
-| `HOST` | `0.0.0.0` | Address to listen on |
+| `HOST` | `127.0.0.1` | Address to listen on. `0.0.0.0` opens the tool to the network: only on a trusted one. The container image sets it, and `docker-compose.yml` publishes the port on this computer only |
+| `ALLOWED_HOSTS` | | Domain names the UI is opened under, separated by commas, e.g. `migration.example.com`. `localhost`, IP addresses and names without a dot always work; `*` turns the check off |
 | `DATA_DIR` | `./.data` | Folder for profiles, files and run logs |
 | `LOG_LEVEL` | `info` | Server log level: `debug`, `info`, `warn` or `error` |
 
-On Windows (PowerShell) set them before starting, for example `$env:HOST="127.0.0.1"; $env:PORT="9000"; npm start`.
+On Windows (PowerShell) set them before starting, for example `$env:PORT="9000"; npm start`.
 
 To update, stop the tool, then:
 
@@ -50,7 +51,7 @@ To update, stop the tool, then:
 git pull
 npm ci
 npm run build
-HOST=127.0.0.1 npm start
+npm start
 ```
 
 ## What you need
@@ -433,6 +434,8 @@ A migration needs roughly one TestRail request per case, plus one per attachment
 ## Security
 
 - The UI has no login. `docker-compose.yml` publishes it on `127.0.0.1` only; do not expose it on a shared network without a protecting proxy.
+- Behind a proxy with a domain name, set `ALLOWED_HOSTS` to that name, or the tool answers **This address is not allowed**. The check keeps other web sites from reading the tool through your browser. Requests from other web sites that would change something are refused too.
+- Credentials are sent only to the host they were entered for. A file on another host, or a redirect to one, is read without them.
 - Credentials are stored in the data volume in files readable only by the container user. The API never sends them back to the browser.
 - TLS verification can be turned off per connection for self-signed certificates; it is on by default.
 
