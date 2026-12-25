@@ -25,7 +25,7 @@ export class RunStore {
     }
     const dir = this.profileDir(profileId);
     await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, `${assertSafeId(runId)}.log.ndjson`), entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    await appendFile(join(dir, `${assertSafeId(runId)}.log.ndjson`), entries.map((e) => JSON.stringify(e)).join("\n") + "\n", { mode: 0o600 });
   }
 
   async list(profileId: string): Promise<RunSummary[]> {

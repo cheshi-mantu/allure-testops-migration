@@ -18,8 +18,10 @@ export class HttpError extends Error {
 export interface HttpClientOptions {
   /** Base URL, a trailing slash is added when missing. */
   baseUrl: string;
-  /** Header values sent with every request, e.g. authorization. Never logged. */
+  /** Header values sent with every request to the host of `baseUrl`, e.g. authorization. Never logged. */
   headers?: Record<string, string>;
+  /** Other hosts of the same service that get the headers and cookies too. */
+  trusts?: (url: URL) => boolean;
   insecureTls?: boolean;
   /** Retries for 429 and 5xx responses and network errors. */
   retries?: number;
@@ -49,6 +51,9 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 /** Reading is safe to repeat after an internal error; writing could be applied twice. */
 const RETRY_READ_STATUSES = new Set([500]);
 const MAX_RETRY_DELAY_MS = 120_000;
+const MAX_REDIRECTS = 20;
+/** Headers of a single request that say nothing secret and may go to another host. */
+const PLAIN_HEADERS = new Set(["accept", "content-type"]);
 
 export function withTrailingSlash(url: string): string {
   const trimmed = url.trim();
@@ -69,6 +74,7 @@ export class HttpClient {
   private readonly timeoutMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly cookies: Map<string, string> | null;
+  private readonly trusts: (url: URL) => boolean;
 
   constructor(options: HttpClientOptions) {
     this.baseUrl = withTrailingSlash(options.baseUrl);
@@ -80,6 +86,7 @@ export class HttpClient {
     this.rateLimiter = options.rateLimiter;
     this.onRetry = options.onRetry;
     this.cookies = options.cookies ? new Map() : null;
+    this.trusts = options.trusts ?? (() => false);
   }
 
   /** Forgets the cookies of a session, e.g. after logging out. */
@@ -119,7 +126,8 @@ export class HttpClient {
 
   /**
    * `path` is appended to the base URL as is, so TestRail style `index.php?/api/v2/...` paths work.
-   * An absolute URL (a download link the server handed out) is used unchanged.
+   * An absolute URL (a download link the server handed out) is used unchanged; on another host it
+   * gets no credentials.
    */
   url(path: string, query?: Query): string {
     let url = /^https?:\/\//i.test(path) ? path : this.baseUrl + path.replace(/^\//, "");
@@ -188,27 +196,73 @@ export class HttpClient {
     return (text ? JSON.parse(text) : undefined) as T;
   }
 
+  private isOwn(url: URL): boolean {
+    return (URL.canParse(this.baseUrl) && url.origin === new URL(this.baseUrl).origin) || this.trusts(url);
+  }
+
+  /**
+   * One request with its redirects. They are followed here and not by fetch, which drops only the
+   * standard credential headers on the way to another host and would hand over API key headers.
+   */
+  private async follow(start: string, base: RequestInit): Promise<Response> {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    let url = start;
+    let { method = "GET", body } = base;
+    for (let redirects = 0; ; redirects += 1) {
+      const own = isOwnUrl(url, (parsed) => this.isOwn(parsed));
+      const given = Object.entries((base.headers as Record<string, string> | undefined) ?? {}).filter(
+        ([name]) => (own || PLAIN_HEADERS.has(name.toLowerCase())) && (body !== undefined || name.toLowerCase() !== "content-type"),
+      );
+      const cookie = own && this.cookies && this.cookies.size > 0 ? { Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ") } : {};
+      const response = await fetch(url, {
+        method,
+        body,
+        headers: { ...(own ? this.headers : {}), ...cookie, ...Object.fromEntries(given) },
+        dispatcher: this.dispatcher,
+        signal,
+        redirect: "manual",
+      });
+      if (own) {
+        this.keepCookies(response);
+      }
+      const location = REDIRECTS.has(response.status) ? response.headers.get("location") : null;
+      if (!location) {
+        return response;
+      }
+      await response.body?.cancel();
+      if (redirects >= MAX_REDIRECTS) {
+        throw new HttpError(`${method} ${describe(start)} failed: too many redirects`, response.status, start, "");
+      }
+      const next = URL.canParse(location, url) ? new URL(location, url) : null;
+      if (!next || !/^https?:$/.test(next.protocol)) {
+        throw new HttpError(`${method} ${describe(start)} failed: the redirect does not lead to a web address`, response.status, start, "");
+      }
+      // Like a browser: 303 always reads the new address, 301 and 302 do after a POST.
+      if ((response.status === 303 && method !== "HEAD") || (response.status <= 302 && method === "POST")) {
+        method = "GET";
+        body = undefined;
+      }
+      url = next.href;
+    }
+  }
+
   /** `expectJson`: an HTML answer means the request never reached the API, so it is repeated like a 503. */
   private async send(url: string, init: RequestInit | (() => RequestInit), expectJson = false): Promise<Response> {
     let attempt = 0;
     for (;;) {
       const base = typeof init === "function" ? init() : init;
-      const cookie = this.cookies && this.cookies.size > 0 ? { Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ") } : {};
-      const request: RequestInit = {
-        ...base,
-        headers: { ...this.headers, ...cookie, ...(base.headers as Record<string, string> | undefined) },
-        dispatcher: this.dispatcher,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      };
       let response: Response;
       try {
         const received = await this.rateLimiter?.acquire();
         try {
-          response = await fetch(url, request);
+          response = await this.follow(url, base);
         } finally {
           received?.();
         }
       } catch (error) {
+        if (error instanceof HttpError) {
+          throw error;
+        }
         if (attempt < this.retries) {
           const delay = backoff(attempt);
           this.onRetry?.({ url: describe(url), attempt: attempt + 1, of: this.retries, reason: networkReason(error), delayMs: delay });
@@ -218,7 +272,6 @@ export class HttpClient {
         }
         throw new HttpError(`Cannot reach ${describe(url)}: ${networkReason(error)}`, 0, url, "");
       }
-      this.keepCookies(response);
       const method = (base.method ?? "GET").toUpperCase();
       if (response.ok && expectJson && (response.headers.get("content-type") ?? "").includes("text/html")) {
         await response.body?.cancel();
@@ -258,6 +311,10 @@ export class HttpClient {
     }
   }
 }
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+const isOwnUrl = (url: string, isOwn: (url: URL) => boolean) => URL.canParse(url) && isOwn(new URL(url));
 
 /** File name from `Content-Disposition`, also the RFC 5987 `filename*=UTF-8''...` form. */
 function dispositionFileName(header: string | null): string | null {

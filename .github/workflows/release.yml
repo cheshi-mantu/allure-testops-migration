@@ -12,6 +12,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-latest
+    # A release takes about 3 minutes; a build that hangs would hold the runner for 6 hours.
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4

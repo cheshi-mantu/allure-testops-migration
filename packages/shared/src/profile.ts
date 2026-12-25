@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { SETTINGS_SECTION_KEYS } from "./settings.js";
 
+if ("document" in globalThis) {
+  // The Content-Security-Policy of the UI forbids code made from text; without this zod tries it and the browser logs an error.
+  z.config({ jitless: true });
+}
+
 /**
  * A migration profile is everything the tool needs to run one migration:
  * where to read from, where to write to, and how source data maps onto Allure TestOps.

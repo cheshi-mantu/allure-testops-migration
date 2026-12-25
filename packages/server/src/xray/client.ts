@@ -47,7 +47,12 @@ export class XrayClient {
     private readonly connection: XrayConnection,
     onRetry?: (info: RetryInfo) => void,
   ) {
-    this.http = new HttpClient({ baseUrl: connection.endpoint || "https://xray.cloud.getxray.app", onRetry });
+    this.http = new HttpClient({
+      baseUrl: connection.endpoint || "https://xray.cloud.getxray.app",
+      onRetry,
+      // Xray Cloud has a host per region, and files may be on another one than the API address.
+      trusts: (url) => url.protocol === "https:" && url.hostname.endsWith(".getxray.app"),
+    });
   }
 
   get endpoint(): string {
