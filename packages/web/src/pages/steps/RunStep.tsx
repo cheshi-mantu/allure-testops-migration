@@ -20,7 +20,7 @@ import { notifications } from "@mantine/notifications";
 import { IconDownload, IconPlayerPlay, IconPlayerStop, IconTestPipe, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isFileSource, sourceFileId, runContextChanges, SECRET_MASK, type Profile, type RunLogEntry, type RunSummary } from "@atm/shared";
+import { isFileSource, sourceFileId, runContextChanges, SECRET_MASK, SETTINGS_SECTIONS, type Profile, type RunLogEntry, type RunSummary, type SettingsProjectResult } from "@atm/shared";
 import { api, errorText } from "../../api/client";
 import { useProfile } from "../../components/ProfileContext";
 import { FixButton, ProblemList } from "../../components/Problems";
@@ -85,7 +85,13 @@ function problems(profile: Profile): string[] {
     if (source.projects.some((p) => !p.targetName.trim())) {
       list.push("Enter a name for every target project (Projects).");
     }
-    if (!source.manual && !source.automated) {
+    const settings = source.settings.enabled;
+    if (settings && source.settings.sections.length === 0) {
+      list.push("Choose at least one group of project settings, or turn them off (Options).");
+    } else if (!source.copyCases && !settings) {
+      list.push("Turn on test cases or project settings, or there is nothing to copy (Options).");
+    }
+    if (source.copyCases && !source.manual && !source.automated) {
       list.push("Choose manual or automated test cases, or both (Projects).");
     }
     if (!profile.options.migrationTagPrefix.trim()) {
@@ -215,7 +221,7 @@ function warnings(profile: Profile, sourceDepth: number | null): string[] {
   if (profile.source === "testops") {
     // A copy keeps the structure, fields and steps of the source; only integrations need a choice.
     if (Object.values(profile.testopsSource.integrations).some((target) => target === null)) {
-      list.push("Issues and test keys of some integrations are not migrated: no integration of the target is chosen for them (Projects).");
+      list.push("Issues, test keys and settings of some integrations are not copied: no integration of the target is chosen for them (Projects).");
     }
     return list;
   }
@@ -509,6 +515,10 @@ export function RunStep() {
           <Text size="sm">
             {profile.source === "gherkin"
               ? `Test cases, custom fields${profile.gherkin.background === "shared" ? ", shared steps" : ""} and attachments`
+              : profile.source === "testops" && profile.testopsSource.settings.enabled
+                ? profile.testopsSource.copyCases
+                  ? "Project settings, test cases, custom fields, shared steps and attachments"
+                  : "Project settings"
               : profile.source === "xml" && profile.xml.files.download
                 ? "Test cases, custom fields and attachments"
                 : isFileSource(profile.source)
@@ -516,7 +526,7 @@ export function RunStep() {
                   : "Test cases, custom fields, shared steps and attachments"}{" "}
             will be created or updated in{" "}
             {profile.source === "testops"
-              ? `the target projects ${profile.testopsSource.projects.map((p) => `"${p.targetName}"`).join(", ")}; projects that do not exist yet are created.`
+              ? `the target projects ${profile.testopsSource.projects.map((p) => `"${p.targetName}"`).join(", ")}; projects that do not exist yet are created.${profile.testopsSource.settings.enabled ? " Custom fields, roles and other entries the settings need are created for the whole target instance." : ""}`
               : `Allure TestOps project #${profile.testops.scope.projectId}.`}{" "}
             {profile.source === "testrail" ? "TestRail is only read." : profile.source === "xray" ? "Jira and Xray are only read." : profile.source === "zephyr" ? "Zephyr and Jira are only read." : profile.source === "squad" ? "Jira and Zephyr Squad are only read." : profile.source === "qase" ? "Qase is only read." : profile.source === "alm" ? "ALM is only read." : profile.source === "testops" ? "The source Allure TestOps is only read." : profile.source === "gherkin" ? "The feature files are not changed." : "The file is not changed."}
           </Text>
@@ -535,6 +545,63 @@ export function RunStep() {
 }
 
 type LogFilter = "main" | "all" | "problems" | "errors";
+
+const SETTINGS_COLUMNS = [
+  { key: "shared", label: "New in the instance" },
+  { key: "created", label: "Created" },
+  { key: "updated", label: "Changed" },
+  { key: "removed", label: "Removed" },
+  { key: "same", label: "Same already" },
+  { key: "manual", label: "By hand" },
+  { key: "failed", label: "Failed" },
+] as const;
+
+/** What was done, or on a dry run would be done, with the settings of one project. */
+function SettingsTable({ project, dryRun }: { project: SettingsProjectResult; dryRun: boolean }) {
+  if (project.sections.length === 0) {
+    return null;
+  }
+  return (
+    <Stack gap={4}>
+      <Title order={5}>
+        Settings of {project.sourceName}
+        {project.targetName !== project.sourceName ? ` → ${project.targetName}` : ""}
+      </Title>
+      <Text size="xs" c="dimmed">
+        {dryRun ? "What a migration would do. Nothing was changed." : "What was done."} The log lists every entry.
+      </Text>
+      <Table.ScrollContainer minWidth={640}>
+        <Table verticalSpacing={4}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Settings</Table.Th>
+              {SETTINGS_COLUMNS.map((column) => (
+                <Table.Th key={column.key} ta="right">
+                  {column.label}
+                </Table.Th>
+              ))}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {project.sections.map((section) => (
+              <Table.Tr key={section.key}>
+                <Table.Td>{SETTINGS_SECTIONS.find((entry) => entry.key === section.key)?.label ?? section.key}</Table.Td>
+                {SETTINGS_COLUMNS.map((column) => {
+                  const value = section[column.key];
+                  return (
+                    <Table.Td key={column.key} ta="right" c={value === 0 ? "dimmed" : column.key === "failed" ? "red" : column.key === "manual" ? "orange" : undefined}>
+                      {value}
+                    </Table.Td>
+                  );
+                })}
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+    </Stack>
+  );
+}
 
 function RunDetails({ profile, run, other }: { profile: Profile; run: RunSummary; other: string[] }) {
   const { entries, summary: live } = useRunStream(profile.id, run);
@@ -603,7 +670,7 @@ function RunDetails({ profile, run, other }: { profile: Profile; run: RunSummary
           </Group>
         )}
         <Group gap="xs">
-          <Badge variant="light">{counters.processed} / {counters.total} processed</Badge>
+          <Badge variant="light">{counters.processed} / {counters.total} {summary.settings ? "test cases processed" : "processed"}</Badge>
           {!summary.dryRun && (
             <>
               <Badge variant="light" color="green">{counters.created} created</Badge>
@@ -619,6 +686,7 @@ function RunDetails({ profile, run, other }: { profile: Profile; run: RunSummary
             </Badge>
           )}
         </Group>
+        {summary.settings?.map((project) => <SettingsTable key={project.sourceName} project={project} dryRun={summary.dryRun} />)}
         {summary.error && (
           <Alert color="red" title={summary.status === "failed" ? "The run stopped" : "Error"}>
             <Stack gap="xs">

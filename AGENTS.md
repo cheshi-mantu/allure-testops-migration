@@ -58,7 +58,7 @@ packages/
   server/src/qase/          Qase REST v1 client paced for the workspace rate limit, field catalog, transform, files and shared steps, discovery
   server/src/zephyr/        Zephyr Cloud REST API v2 client (Zephyr and Zephyr Essential, paced, offset paging), field catalog with custom field kinds told by values, transform, files and pictures, called test cases, discovery, detailed log
   server/src/alm/           OpenText ALM REST client (cookie session, logging in again on 401, logout), field catalog from the project customization, transform, files, called tests, discovery
-  server/src/fromtestops/    another Allure TestOps as the source: reading a case (overview, normalized scenario, comments, files, shared steps) and the one to one transform
+  server/src/fromtestops/    another Allure TestOps as the source: reading a case (overview, normalized scenario, comments, files, shared steps) and the one to one transform; settings/ copies the settings of a project
   server/src/csv/           CSV reading, column suggestions, grouping rows into cases, step parsing, transform
   server/src/xml/           generic XML reading (read.ts) and the XML source on top of the CSV table model (source.ts)
   server/src/gherkin/       feature files as a source: archive.ts (ZIP or one file), tags.ts (what a tag says), outline.ts (rows of Examples as scenarios), source.ts (cases, keys, fields, transform, preview)
@@ -206,6 +206,17 @@ Step bodies are plain text; `description`, `precondition`, `expectedResult` and 
 ### Another Allure TestOps as the source
 
 A profile with the source `testops` copies several projects in one run: `profile.testopsSource` holds the source connection, the project pairs (source id, target name) and the integration mapping, and `profile.testops` stays the target. The runner finds or creates each target project by name, adds the mapped integrations to it, copies its trees, then migrates the project like any other source with a profile narrowed to that pair. The transform reads `GET api/rs/testcase/{id}/overview` and the normalized scenario `GET api/rs/testcase/{id}/step`, where steps refer to children by id and an expected result is a child step the parent points to with `expectedResultId`. Files of cases and shared steps are planned as `c<id>` and `s<id>`. Workflows and statuses go through `fromtestops/workflows.ts`: `GET api/rs/workflow` lists workflows without their statuses on some versions, so statuses are read with `GET api/rs/status?workflowId=`; a missing status is created with `POST api/rs/status` (`name`, `color`), a missing workflow with `POST api/rs/workflow` (`name`, `statuses: [{ id }]`), and `PATCH api/rs/workflow/{id}` replaces the statuses of a workflow. `api/rs/workflowschema?projectId=` says which workflow manual and automated cases of a project follow. A status must belong to the workflow of the case, or Allure TestOps answers 400. A case is tagged `old_id:<source id>` by default.
+
+Project settings are copied by `fromtestops/settings` when `testopsSource.settings.enabled` is on; `testopsSource.copyCases` turns the test cases off. `SETTINGS_SECTIONS` in `shared/src/settings.ts` is the list the server and the UI share. Rules worth keeping:
+
+- A section plans `PlannedAction`s first and writes nothing while planning, so a dry run and a migration share the code. `SettingsCopier` runs or only logs the actions and counts them.
+- Match by name, never by id: ids of two instances have nothing in common, and a wrong id silently points to something else. `test/testops-settings.e2e.test.ts` starts the ids of the source at 5000 to catch it. A filter with an id that cannot be translated is left to the user, not copied.
+- What belongs to the whole instance goes through `Globals.need`, which plans the creation once and hands out the id later. Existing entries of the instance are not changed. These writes need `ROLE_ADMIN`, read from `authorities` of `GET api/uaa/account/me`; `Run.requireAdmin` refuses the run without it.
+- `finish` of a section runs after the test cases: flags and default values of custom fields, shared filters.
+- Defaults are removed only when the same run created the project (`ProjectCopy.fresh`).
+- A failed creation is not repeated: the list is read again, and the entry counts as created when it is there.
+- Versions of Allure TestOps differ in the settings they have, so a 404 for a part is reported and the rest goes on (`part`).
+- Never log the address or headers of a webhook, they often hold a secret.
 
 ### File sources: CSV and XML
 

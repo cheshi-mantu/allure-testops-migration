@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SETTINGS_SECTION_KEYS } from "./settings.js";
 
 /**
  * A migration profile is everything the tool needs to run one migration:
@@ -264,6 +265,15 @@ export const TestOpsSourceSchema = z.object({
   /** Which test cases are migrated by their automated flag; both by default. */
   manual: z.boolean().default(true),
   automated: z.boolean().default(true),
+  /** Off: only the settings of the projects are copied. */
+  copyCases: z.boolean().default(true),
+  /** Settings of the projects; needs an API token of an administrator of the target. */
+  settings: z
+    .object({
+      enabled: z.boolean().default(false),
+      sections: z.array(z.enum(SETTINGS_SECTION_KEYS)).default([...SETTINGS_SECTION_KEYS]),
+    })
+    .prefault({}),
 });
 export type TestOpsSource = z.infer<typeof TestOpsSourceSchema>;
 

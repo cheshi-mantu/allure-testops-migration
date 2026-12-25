@@ -13,10 +13,11 @@ import {
   sourceFileId,
 } from "@atm/shared";
 import { sharedRateLimiter, type RateLimiter } from "../http/rateLimiter.js";
+import { Globals, ProjectCopy, SettingsCopier, type SettingsReporter } from "../fromtestops/settings/index.js";
 import { requireProjects, sourceClient } from "../fromtestops/source.js";
 import { WorkflowCloner } from "../fromtestops/workflows.js";
 import { QASE_WINDOW_MS, QaseClient, qaseRequestsPerWindow } from "../qase/client.js";
-import { TestOpsClient } from "../testops/client.js";
+import { isAdmin, TestOpsClient } from "../testops/client.js";
 import { discoverTestOps, requireTestOpsProject } from "../testops/discovery.js";
 import type { RunStore } from "../storage/runs.js";
 import { CaseSkipped } from "./errors.js";
@@ -198,6 +199,12 @@ export class Run {
   /** The last line of the log: what was done, and for a stopped run, where it stopped. */
   private closingMessage(stoppedIn: string): string {
     const { total, processed, created, updated, failed, skipped } = this.summary.counters;
+    if (this.settingsOnly()) {
+      const what = this.summary.dryRun ? "Dry run" : "Copy of project settings";
+      const count = (key: "manual" | "failed") => (this.summary.settings ?? []).flatMap((project) => project.sections).reduce((sum, section) => sum + section[key], 0);
+      const result = `${count("failed")} failed, ${count("manual")} left to set by hand`;
+      return this.summary.status === "finished" ? `${what} finished: ${result}.` : `${what} ${this.summary.status} during "${stoppedIn}": ${result}. Run it again to continue; what is already the same is left as it is.`;
+    }
     const notStarted = Math.max(0, total - processed);
     const rest = notStarted > 0 ? `, ${notStarted} not processed` : "";
     if (this.summary.dryRun) {
@@ -220,6 +227,11 @@ export class Run {
       default:
         return `Finished: ${result}.`;
     }
+  }
+
+  /** A copy of another Allure TestOps without its test cases. */
+  private settingsOnly(): boolean {
+    return this.profile.source === "testops" && !this.profile.testopsSource.copyCases;
   }
 
   private async work() {
@@ -289,14 +301,21 @@ export class Run {
     const testops = new TestOpsClient(original.testops.connection, undefined, retryLog("Allure TestOps"));
     const targetProjects = await testops.projects();
     const targetIntegrations = await testops.instanceIntegrations().catch(() => []);
+    const { copyCases, settings } = original.testopsSource;
+    const me = settings.enabled ? await this.requireAdmin(testops) : "";
+    const globals = new Globals(testops);
+    if (settings.enabled) {
+      this.summary.settings = [];
+    }
     this.workflowCloner = new WorkflowCloner(sourceTestOps, testops, this.summary.dryRun, (level, message) => this.log(level, message));
     const pairs = original.testopsSource.projects;
     for (const [index, pair] of pairs.entries()) {
       this.checkCancelled();
       this.phase(`Project ${index + 1} of ${pairs.length}: ${pair.sourceName} → ${pair.targetName}`);
       let project = targetProjects.find((p) => p.name === pair.targetName) ?? null;
+      const found = project !== null;
       if (project) {
-        this.log("info", `Target project "${project.name}" (#${project.id}) exists: its cases are found by their migration tag and updated.`);
+        this.log("info", `Target project "${project.name}" (#${project.id}) exists${copyCases ? ": its cases are found by their migration tag and updated" : ""}.`);
       } else if (this.summary.dryRun) {
         this.log("info", `Target project "${pair.targetName}" will be created.`);
       } else {
@@ -307,6 +326,29 @@ export class Run {
         }
         targetProjects.push(project);
         this.log("info", `Created target project "${project.name}" (#${project.id}).`);
+      }
+
+      let copier: SettingsCopier | null = null;
+      if (settings.enabled) {
+        const chosen = Object.entries(original.testopsSource.integrations).filter((entry): entry is [string, number] => entry[1] !== null);
+        const copy = new ProjectCopy(
+          sourceTestOps,
+          testops,
+          pair.sourceId,
+          project?.id ?? null,
+          !found,
+          globals,
+          this.workflowCloner,
+          new Map(chosen.map(([source, target]) => [Number(source), target])),
+          me,
+        );
+        copier = new SettingsCopier(copy, settings.sections, this.summary.dryRun, this.settingsReporter(), { sourceName: pair.sourceName, targetName: pair.targetName });
+        this.summary.settings!.push(copier.result);
+        await copier.before();
+      }
+      if (!copyCases) {
+        await copier?.after();
+        continue;
       }
 
       // Integrations the source project uses, through the integrations chosen for them in the target.
@@ -336,7 +378,8 @@ export class Run {
       }
 
       // Trees of the source project, built from custom fields with the same names.
-      const trees = await sourceTestOps.trees(pair.sourceId).catch(() => []);
+      // With the settings, the user chooses there whether trees and workflows of the project are copied.
+      const trees = copier ? [] : await sourceTestOps.trees(pair.sourceId).catch(() => []);
       if (trees.length > 0) {
         const existing = project ? new Set((await testops.trees(project.id).catch(() => [])).map((tree) => tree.name)) : new Set<string>();
         const resolver = project ? new TargetResolver(testops, project.id, (level, message) => this.log(level, message)) : null;
@@ -367,7 +410,7 @@ export class Run {
       }
 
       // Which workflow manual and automated cases follow: the same as in the source.
-      for (const schema of await sourceTestOps.workflowSchemas(pair.sourceId).catch(() => [])) {
+      for (const schema of copier ? [] : await sourceTestOps.workflowSchemas(pair.sourceId).catch(() => [])) {
         const workflow = await this.workflowCloner.ensure(schema.workflow.name);
         if (!workflow) {
           continue;
@@ -411,7 +454,49 @@ export class Run {
         this.profile = original;
         this.targetProject = null;
       }
+      this.checkCancelled();
+      await copier?.after();
     }
+  }
+
+  /** Settings create entries of the whole instance, which only an administrator may do. Returns the user name. */
+  private async requireAdmin(testops: TestOpsClient): Promise<string> {
+    const me = await testops.me();
+    if (!isAdmin(me)) {
+      throw new KnownProblem({
+        key: "settings-need-admin",
+        title: `Project settings cannot be copied: the API token of the target Allure TestOps belongs to "${me.username}", who is not an administrator.`,
+        hint: "Copying settings creates custom fields, roles, permission sets and other entries of the whole instance, which needs the role ROLE_ADMIN. Enter an API token of an administrator of the target on the Connections step, or turn off copying of project settings on the Options step.",
+        fix: { step: "connections" },
+      });
+    }
+    this.log("info", `The API token of the target belongs to the administrator "${me.username}".`);
+    return me.username;
+  }
+
+  private settingsReporter(): SettingsReporter {
+    return {
+      log: (level, message) => this.log(level, message),
+      phase: (name) => this.phase(name),
+      progress: () => this.emitSummary(),
+      checkCancelled: () => this.checkCancelled(),
+      problem: ({ kind, section, item, reason }) => {
+        const failed = kind === "failed";
+        this.problems.report(
+          {
+            key: failed ? `settings-failed:${section}` : `settings-manual:${section}:${reason}`,
+            code: failed ? "settings-failed" : "settings-manual",
+            level: failed ? "error" : "warn",
+            title: failed ? `Project settings, ${section}: some entries were not copied.` : `Project settings, ${section}: ${reason}.`,
+            hint: failed
+              ? "Run again: what is already the same is left as it is, and the rest is tried again. If it fails again, set these entries by hand in the target. The log has the reason for each of them."
+              : "The tool cannot do this for you. The entries it concerns are listed here.",
+            ...(failed ? { detail: reason } : {}),
+          },
+          item,
+        );
+      },
+    };
   }
 
   private retryLog(service: string): (info: RetryInfo) => void {
